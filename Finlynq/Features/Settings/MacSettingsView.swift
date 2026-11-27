@@ -10,29 +10,38 @@ struct MacSettingsView: View {
 
     private static var firstTab: String {
         #if DEBUG
-        if DebugRoute.current?.name.hasPrefix("settings-categories") == true { return "categories" }
+        // settings-<tab>[:<id>] debug routes open on that tab.
+        if let name = DebugRoute.current?.name, name.hasPrefix("settings-"),
+           let tab = name.dropFirst("settings-".count).split(separator: ":").first,
+           ["general", "data", "categories", "import", "security"].contains(String(tab)) { return String(tab) }
         #endif
         return "general"
     }
 
     var body: some View {
-        // Signed out, the tabs (and the loads they start) don't exist.
+        // The TabView stays put while locked or signed out. Swapping it for the placeholder left the window's tab
+        // toolbar empty after the window was closed and reopened.
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: "general") { gated { MacGeneralTab() } }
+            Tab("Accounts & Data", systemImage: "tray.full", value: "data") { gated { MacDataTab() } }
+            Tab("Categories", systemImage: "square.grid.2x2", value: "categories") { gated { MacCategoriesTab() } }
+            Tab("Import", systemImage: "square.and.arrow.down", value: "import") { gated { MacImportTab() } }
+            Tab("Security", systemImage: "lock", value: "security") { gated { MacSecurityTab() } }
+        }
+        .frame(width: 720)
+        .safeAreaInset(edge: .bottom, spacing: 0) { if session.state == .signedIn { webFooter } }
+    }
+
+    /// Signed out, a tab's content (and the loads it starts) doesn't exist.
+    @ViewBuilder private func gated(@ViewBuilder _ content: () -> some View) -> some View {
         if session.state == .signedIn {
-            TabView(selection: $tab) {
-                Tab("General", systemImage: "gearshape", value: "general") { MacGeneralTab() }
-                Tab("Accounts & Data", systemImage: "tray.full", value: "data") { MacDataTab() }
-                Tab("Categories", systemImage: "square.grid.2x2", value: "categories") { MacCategoriesTab() }
-                Tab("Import", systemImage: "square.and.arrow.down", value: "import") { MacImportTab() }
-                Tab("Security", systemImage: "lock", value: "security") { MacSecurityTab() }
-            }
-            .frame(width: 720)
-            .safeAreaInset(edge: .bottom, spacing: 0) { webFooter }
+            content()
         } else {
             let locked = session.state == .locked
             ContentUnavailableView(locked ? "Unlock Finlynq to change settings" : "Sign in to change settings", systemImage: "lock",
                                    description: Text(locked ? "Settings open once you unlock Finlynq."
                                                             : "Settings open once you're signed in to Finlynq."))
-                .frame(width: 720, height: 300)
+                .frame(height: 300)
         }
     }
 
@@ -73,7 +82,7 @@ private struct MacGeneralTab: View {
                     Picker("Display currency", selection: Binding { session.currency } set: { code in Task { await pick(code) } }) {
                         ForEach(CurrencyList.including(session.currency), id: \.self) { Text("\($0), \(CurrencyList.name($0))").tag($0) }
                     }
-                    .labelsHidden().frame(width: 200)
+                    .labelsHidden().fixedSize().frame(width: 200, alignment: .leading)
                     .disabled(saving || session.isDemo)
                     if let error { Text(error).font(.system(size: 12)).foregroundStyle(Theme.negative) }
                     MacNote(session.isDemo ? "The shared demo keeps its currency." : "Totals, budgets and reports use this currency.")
@@ -84,7 +93,7 @@ private struct MacGeneralTab: View {
             LabeledContent("Server:") {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        TextField("Server", text: .constant(session.savedServer)).disabled(true).frame(width: 220)
+                        TextField("Server", text: .constant(session.savedServer)).labelsHidden().disabled(true).frame(width: 220)
                         HStack(spacing: 5) {
                             Circle().fill(Theme.positiveBar).frame(width: 7, height: 7)
                             Text("Connected").fontWeight(.medium).foregroundStyle(Theme.positive)
@@ -106,7 +115,7 @@ private struct MacGeneralTab: View {
                         Text("After 1 hour idle").tag(60)
                         Text("Never").tag(0)
                     }
-                    .labelsHidden().frame(width: 200)
+                    .labelsHidden().fixedSize().frame(width: 200, alignment: .leading)
                     .disabled(!requireBiometrics)
                     MacNote("Finlynq asks for \(Biometrics.name) or your password to open again.")
                 }

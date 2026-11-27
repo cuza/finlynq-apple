@@ -14,8 +14,8 @@ import Testing
         return APIClient(baseURL: URL(string: "https://example.test")!, session: URLSession(configuration: config))
     }
 
-    private func category(_ id: Int, _ name: String, type: String = "E") -> Finlynq.Category {
-        let json: [String: Any] = ["id": id, "type": type, "group": "G", "name": name]
+    private func category(_ id: Int, _ name: String, type: String = "E", group: String = "G") -> Finlynq.Category {
+        let json: [String: Any] = ["id": id, "type": type, "group": group, "name": name]
         return try! JSONDecoder().decode(Finlynq.Category.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
@@ -104,6 +104,9 @@ import Testing
         let top = AddModel.quickCategories(recent: [row(1, "2026-11-01", category: 3)], all: all, kind: .expense,
                                            now: APIDate.parse("2026-11-09")!)
         #expect(top.map(\.id) == [3, 2, 1])
+        // Loan interest is booked by the loan schedule, so it isn't offered unless the user has used it.
+        let loan = category(4, "Loan interest", group: "Financial")
+        #expect(AddModel.quickCategories(recent: [], all: all + [loan], kind: .expense).map(\.id) == [2, 3, 1])
     }
 
     @Test func saveIsSingleFlight() async throws {

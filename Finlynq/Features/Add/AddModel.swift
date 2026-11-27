@@ -10,6 +10,14 @@ final class AddModel {
         var title: String { rawValue.capitalized }
         /// Category type the server stores for this kind.
         var categoryType: String? { self == .expense ? "E" : self == .income ? "I" : nil }
+        /// The payee field's placeholder.
+        var payeePrompt: String {
+            switch self {
+            case .income: "Who paid you"
+            case .invest: "Broker or note"
+            default: "Where you spent it"
+            }
+        }
     }
 
     enum InvestOperation: String, CaseIterable, Identifiable {
@@ -200,7 +208,9 @@ final class AddModel {
 
     // MARK: Quick categories
 
-    /// The most used categories of this kind over the last 90 days, topped up alphabetically.
+    /// The most used categories of this kind over the last 90 days, topped up alphabetically. Only plain rows count:
+    /// transfers and trades are booked by other forms. The top-up leaves out the Financial group (loan interest, fees),
+    /// which the loan schedule and the bank book, not the user.
     static func quickCategories(
         recent: [Transaction], all: [Category], kind: Kind, limit: Int = 7, now: Date = .now
     ) -> [Category] {
@@ -208,13 +218,13 @@ final class AddModel {
         let candidates = all.filter { $0.type == type }
         let cutoff = Calendar.current.date(byAdding: .day, value: -90, to: now) ?? now
         var counts: [Int: Int] = [:]
-        for row in recent where row.day >= cutoff {
+        for row in recent where row.day >= cutoff && row.isSimple {
             if let id = row.categoryId { counts[id, default: 0] += 1 }
         }
         let byName = { (lhs: Category, rhs: Category) in lhs.displayName.localizedCompare(rhs.displayName) == .orderedAscending }
         let used = candidates.filter { counts[$0.id] != nil }
             .sorted { counts[$0.id]! != counts[$1.id]! ? counts[$0.id]! > counts[$1.id]! : byName($0, $1) }
-        let rest = candidates.filter { counts[$0.id] == nil }.sorted(by: byName)
+        let rest = candidates.filter { counts[$0.id] == nil && $0.group != "Financial" }.sorted(by: byName)
         return Array((used + rest).prefix(limit))
     }
 }

@@ -11,6 +11,14 @@ extension Double {
         formatted(.currency(code: currency ?? "USD").notation(.compactName).precision(.significantDigits(1...3)))
     }
 
+    /// A total in `currency` over amounts in `sources` (the rows' currencies). The one rule for a converted total next
+    /// to native amounts: when any source is in another currency, a non-zero total starts with "≈", so the reader knows
+    /// the rows beside it, each in its own currency, are converted before they add up to it. Negatives use U+2212.
+    func total(_ currency: String, over sources: [String], signed: Bool = false, cents: Bool = false) -> String {
+        let text = MoneyText.format(self, currency: currency, signed: signed, cents: cents)
+        return self != 0 && sources.contains { $0 != currency } ? "\u{2248}" + text : text
+    }
+
     var percent: String {
         (self / 100).formatted(.percent.precision(.fractionLength(1)))
     }

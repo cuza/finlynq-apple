@@ -12,13 +12,17 @@ struct ActivityView: View {
     @State private var pendingDelete: Transaction?
     @Environment(\.presentEditor) private var present
     @Environment(ReviewStatus.self) private var review
+    /// The shell's Activity page, which has New Transaction. A category's or payee's rows are pushed pages, which don't.
+    private let isShellPage: Bool
 
     /// `store` is the shell's, for the Activity tab and sidebar page, so the search, filters and loaded rows survive a
     /// width class change. Other uses (Calendar, a category's "Show transactions") get their own. `categoryId` starts
-    /// the list filtered to that category, on `month` when given.
-    init(store: ActivityStore? = nil, showsCalendar: Bool = false, categoryId: Int? = nil, month: Date? = nil) {
+    /// the list filtered to that category, on `month` when given. `search` starts it searched, for a payee's rows.
+    init(store: ActivityStore? = nil, showsCalendar: Bool = false, categoryId: Int? = nil, month: Date? = nil, search: String? = nil) {
+        isShellPage = store != nil
         let store = store ?? ActivityStore()
         if showsCalendar { store.showsCalendar = true }
+        if let search { store.search = search }
         if let categoryId { store.categoryId = categoryId }
         if let month { store.month = month }
         _store = State(initialValue: store)
@@ -29,7 +33,7 @@ struct ActivityView: View {
             .background(Theme.page)
             .navigationTitle("Activity")
             #if os(iOS)
-            .toolbarTitleDisplayMode(.large)
+            .rootPageTitle()
             #endif
             .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
             .navigationDestination(for: Transaction.self) { transaction in
@@ -62,8 +66,13 @@ struct ActivityView: View {
 
     @ViewBuilder
     private var content: some View {
-        if store.showsCalendar {
-            CalendarContent(store: store)
+        if macTable {
+            #if os(macOS)
+            // MacActivity and MacCalendar, with the inspector.
+            ActivityTable(store: store)
+            #endif
+        } else if store.showsCalendar {
+            CalendarContent(store: store).loadsCalendarBudget(store)
         } else {
             switch width {
             case .compact: phoneList
@@ -73,38 +82,56 @@ struct ActivityView: View {
                     split.wideEnough(640)
                     phoneList
                 }
-            #if os(macOS)
-            case .wide: if macTable { ActivityTable(store: store) } else { split }
-            #else
             case .wide: split
-            #endif
             }
         }
     }
 
-    /// MacActivity's table and inspector, when the window has room for them (about 760pt of table beside the 320pt
-    /// inspector). Narrower windows get the iPad layouts.
-    private var macTable: Bool { LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.activity) }
+    /// MacActivity's table, with the selected row in the window's inspector. The window sets `wideLayout` from its own
+    /// width, since the inspector takes its column from this page. Narrower windows get the iPad layouts.
+    private var macTable: Bool {
+        #if os(macOS)
+        store.wideLayout
+        #else
+        false
+        #endif
+    }
 
     // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         #if os(macOS)
-        // MacActivity.dc.html: month, account and category popups, then Import, beside the shell's search and Add.
-        // Narrower windows have the iPad and iPhone filter chips above the list.
+        // MacActivity.dc.html and MacCalendar.dc.html: List and Calendar, Import and the search. The month and filters
+        // sit in a bar under the toolbar. `.automatic` keeps the items in the page's share of the toolbar, left of the
+        // inspector. Narrower windows have the iPad and iPhone filter chips above the list.
         if macTable {
-            ToolbarItem(placement: .primaryAction) { MacFilters(store: store).padding(.leading, 8) }
-            .sharedBackgroundHidden()
+            ToolbarItem(placement: .automatic) {
+                Picker("View", selection: $store.showsCalendar) {
+                    Label("List", systemImage: "list.bullet").tag(false)
+                    Label("Calendar", systemImage: "calendar").tag(true)
+                }
+                .pickerStyle(.segmented).labelStyle(.titleAndIcon).fixedSize()
+                .help("Show the list or the month calendar")
+            }
+        } else {
+            ToolbarItem(placement: .automatic) {
+                Toggle("Calendar", systemImage: "calendar", isOn: $store.showsCalendar)
+                    .help(store.showsCalendar ? "Show the list" : "Show the calendar")
+            }
         }
-        ToolbarItem(placement: .primaryAction) {
-            Toggle("Calendar", systemImage: "calendar", isOn: $store.showsCalendar)
-                .help(store.showsCalendar ? "Show the list" : "Show the calendar")
-        }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItem(placement: .automatic) {
             Button("Import", systemImage: "square.and.arrow.down") { present(.importStatement) }
-                .macTitleAndIcon().help("Import a statement")
+                .macTitleAndIcon().help("Import a statement (Shift-Command-I)")
         }
+        // The search field is the last item, after New Transaction (the Mac search rule).
+        if isShellPage { ToolbarItem(placement: .automatic) { ShellAddButton() } }
+        // Activity lists transactions, so it has a search field (Command-F); pages without one send Command-F here.
+        ToolbarItem(placement: .automatic) {
+            MacSearchField(text: $store.search, prompt: "Search transactions", focusRequest: $store.focusesSearch)
+                .padding(.horizontal, 6)
+        }
+        .sharedBackgroundHidden()
         #else
         ToolbarItem(placement: .primaryAction) {
             Button("Import a statement", systemImage: "square.and.arrow.down") { present(.importStatement) }
@@ -221,6 +248,8 @@ struct ActivityRow: View {
     let transaction: Transaction
     /// The iPad list's highlighted row: the icon sits on white.
     var selected = false
+    /// Replaces the category and account line, for lists where every row has the same category.
+    var detail: String?
 
     var body: some View {
         let icon = Icons.transaction(transaction)
@@ -231,16 +260,17 @@ struct ActivityRow: View {
                 subtitle
             }
             Spacer(minLength: 8)
-            Text(MoneyText.format(transaction.amount, currency: transaction.currency))
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(transaction.isTransfer ? Theme.secondary : transaction.amount > 0 ? Theme.positive : Theme.text)
+            RowAmount(amount: transaction.amount, currency: transaction.currency,
+                      color: transaction.isTransfer ? Theme.secondary : transaction.amount > 0 ? Theme.positive : Theme.text)
         }
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var subtitle: some View {
-        if transaction.categoryName == nil && !transaction.isTransfer && transaction.portfolioHoldingId == nil {
+        if let detail {
+            Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
+        } else if transaction.categoryName == nil && !transaction.isTransfer && transaction.portfolioHoldingId == nil {
             Text("Needs a category").font(.footnote.weight(.medium)).foregroundStyle(Theme.warning)
         } else {
             Text([transaction.isTransfer ? "Transfer" : transaction.categoryName, transaction.account]
@@ -389,12 +419,13 @@ struct ActivitySummary: View {
     @ViewBuilder
     // swiftlint:disable:next large_tuple
     private func figures(_ totals: (spent: Double, income: Double, net: Double), cents: Bool, spaced: Bool = true) -> some View {
-        item("Spent", MoneyText.format(totals.spent, currency: session.currency, cents: cents), Theme.text)
+        let sources = store.visible.map(\.currency)
+        item("Spent", totals.spent.total(session.currency, over: sources, cents: cents), Theme.text)
         if spaced { gap }
-        item("Income", MoneyText.format(totals.income, currency: session.currency, cents: cents), Theme.positive)
+        item("Income", totals.income.total(session.currency, over: sources, cents: cents), Theme.positive)
         if spaced { gap }
         item(
-            "Net", MoneyText.format(totals.net, currency: session.currency, signed: true, cents: cents),
+            "Net", totals.net.total(session.currency, over: sources, signed: true, cents: cents),
             totals.net >= 0 ? Theme.positive : Theme.negative
         )
     }
@@ -410,7 +441,9 @@ struct ActivitySummary: View {
 
 /// A category as a colored pill: the group's color, a dashed orange "Needs a category", or an outlined "Transfer".
 struct CategoryPill: View {
-    @Environment(Session.self) private var session
+    /// Optional: macOS builds table cells outside the view tree (for accessibility and offscreen rows), where the
+    /// environment has no session. A required read crashed there; without one the pill uses the neutral color.
+    @Environment(Session.self) private var session: Session?
     let transaction: Transaction
 
     var body: some View {
@@ -418,9 +451,10 @@ struct CategoryPill: View {
             label(transaction.isTransfer ? "Transfer" : transaction.categoryName ?? "", Theme.secondary)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline))
         } else if let name = transaction.categoryName ?? transaction.portfolioHolding {
-            let category = session.categories.first { $0.id == transaction.categoryId }
+            let categories = session?.categories ?? []
+            let category = categories.first { $0.id == transaction.categoryId }
             let tone = ActivityModel.tone(
-                group: category?.group, type: transaction.categoryType, groups: ActivityModel.expenseGroups(session.categories)
+                group: category?.group, type: transaction.categoryType, groups: ActivityModel.expenseGroups(categories)
             )
             let colors = Self.colors(tone)
             label(name, colors.0).background(colors.1, in: RoundedRectangle(cornerRadius: 6))

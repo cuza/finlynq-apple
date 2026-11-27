@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 @Observable
 final class Session {
@@ -23,6 +24,8 @@ final class Session {
     /// Accounts and categories, used by pickers and filters across screens.
     private(set) var accounts: [Account] = []
     private(set) var categories: [Category] = []
+    /// Exchange rates to the display currency, for rows that show their amount converted (`RowAmount`).
+    private(set) var rates: ActivityModel.Rates = [:]
 
     var currency: String { info?.displayCurrency ?? "USD" }
 
@@ -190,17 +193,42 @@ final class Session {
         self.info = info
         needsSetup = info.onboardingComplete == false
         state = .signedIn
-        await refreshLookups()
+        // Its own task: the view that started sign-in goes away when the state changes, and SwiftUI cancels that
+        // view's task, which used to cancel these requests and leave the category list empty for the session.
+        await Task {
+            async let lookups: Void = refreshLookups()
+            async let rates: Void = refreshRates()
+            _ = await (lookups, rates)
+        }.value
     }
 
+    /// Loads the exchange rates to the display currency. A failed load keeps the last rates, and rows then show
+    /// their own currency only.
+    func refreshRates() async {
+        if let fetched = try? await api.fxRates(target: currency) { rates = fetched }
+    }
+
+    /// Loads accounts and categories. A failed load keeps the last list, logs why, and is tried again by the next
+    /// call; screens that find the list empty show "Needs a category" and empty filters until then.
     func refreshLookups() async {
-        async let fetchedAccounts: [Account]? = try? api.get("/api/accounts")
-        async let fetchedCategories: [Category]? = try? api.get("/api/categories")
+        async let fetchedAccounts = lookup([Account].self, "/api/accounts")
+        async let fetchedCategories = lookup([Category].self, "/api/categories")
         if let fetchedAccounts = await fetchedAccounts { accounts = fetchedAccounts }
         if let fetchedCategories = await fetchedCategories {
             categories = fetchedCategories.sorted { ($0.group, $0.displayName) < ($1.group, $1.displayName) }
         }
     }
+
+    private func lookup<T: Decodable>(_ type: T.Type, _ path: String) async -> T? {
+        do {
+            return try await api.get(path)
+        } catch {
+            Self.log.error("\(path, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private static let log = Logger(subsystem: "dev.cuza.finlynq", category: "session")
 
     /// Call after a successful save: reloads balances and categories, then tells keyed screens to reload.
     func didSave() async {
@@ -212,6 +240,7 @@ final class Session {
     func setDisplayCurrency(_ code: String) async throws {
         try await api.setDisplayCurrency(code)
         if let info: SessionInfo = try? await api.get("/api/auth/session"), info.authenticated { self.info = info }
+        await refreshRates()
         await didSave()
     }
 

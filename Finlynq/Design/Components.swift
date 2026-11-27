@@ -117,6 +117,32 @@ struct MoneyText: View {
     }
 }
 
+/// A row's amount. A row in another currency than the display currency leads with the converted amount in whole
+/// units and puts the native amount under it, as the Home and iPad boards draw it ("−₹3,593" over "US$38.26").
+/// Without a rate it shows the native amount alone. Totals over such rows use `Double.total`, which adds "≈".
+struct RowAmount: View {
+    @Environment(Session.self) private var session
+    let amount: Double
+    let currency: String
+    var signed = false
+    var font: Font = .subheadline.weight(.semibold)
+    var color: Color = Theme.text
+
+    var body: some View {
+        if currency != session.currency, let rate = session.rates[currency] {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(MoneyText.format(amount * rate, currency: session.currency, signed: signed, cents: false))
+                    .font(font).foregroundStyle(color)
+                Text(abs(amount).money(currency)).font(.caption).foregroundStyle(Theme.secondary)
+            }
+            .monospacedDigit().lineLimit(1).fixedSize()
+        } else {
+            Text(MoneyText.format(amount, currency: currency, signed: signed))
+                .font(font).foregroundStyle(color).monospacedDigit().lineLimit(1).fixedSize()
+        }
+    }
+}
+
 struct EmptyState: View {
     let title: String
     let message: String
@@ -124,5 +150,34 @@ struct EmptyState: View {
 
     var body: some View {
         ContentUnavailableView(title, systemImage: symbol, description: Text(message))
+    }
+}
+
+/// The filled main button of a sheet or page (Add expense, Sign in, Approve). Disabled, it turns grey with secondary
+/// text, so its label stays readable. A faded accent left white text on pale blue.
+struct PrimaryButtonStyle: ButtonStyle {
+    var height: CGFloat = 52
+    /// Keeps the accent while disabled, for a button that is busy rather than blocked (Sign in with its spinner).
+    var busy = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Fill(configuration: configuration, height: height, busy: busy)
+    }
+
+    private struct Fill: View {
+        let configuration: Configuration
+        let height: CGFloat
+        let busy: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let active = isEnabled || busy
+            configuration.label
+                .foregroundStyle(active ? Color.white : Theme.secondary)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background(active ? Theme.accent : Theme.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        }
     }
 }

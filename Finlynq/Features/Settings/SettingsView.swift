@@ -29,13 +29,13 @@ struct SettingsView: View {
                 footer
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.page)
         .navigationTitle("Settings")
         #if os(iOS)
-        .toolbarTitleDisplayMode(layoutWidth == .compact ? .inline : .large)
+        .toolbarTitleDisplayMode(layoutWidth == .compact ? .inline : layoutWidth == .wide ? .inlineLarge : .large)
         #endif
         .task(id: "\(session.revision)|\(attempt)") { data = await SettingsData.load(session.api) }
         .sheet(isPresented: $showFeedback) { FeedbackSheet() }
@@ -77,7 +77,7 @@ struct SettingsView: View {
             .disabled(session.isDemo)
             Divider()
             Button { open("/settings/general") } label: {
-                SettingsRow("globe", tint: Theme.accent, tile: Theme.accentTint, title: "Currencies",
+                SettingsRow("globe", tint: Theme.accent, tile: Theme.accentTint, title: "Account currencies",
                             value: data.currencies?.joined(separator: ", "))
             }
         }

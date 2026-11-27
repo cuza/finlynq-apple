@@ -23,7 +23,7 @@ struct InsightsView: View {
         let dashboard: Dashboard?
     }
 
-    struct Spend: Identifiable {
+    nonisolated struct Spend: Identifiable {
         let id: String
         /// Nil for the "N more" row, which opens the income statement.
         var categoryId: Int?
@@ -37,6 +37,8 @@ struct InsightsView: View {
     private static let periods: [(Period, String)] = [(.month, "Month"), (.threeMonths, "3M"), (.year, "Year"), (.custom, "Custom")]
     private var today: Date { Fixtures.today }
     var currency: String { session.currency }
+    /// The picked period, for MacInsights.
+    var periodKind: Period { period }
 
     /// iPad landscape and a wide Mac window: cards side by side and the period in the toolbar. On the Mac the
     /// category table needs about 960pt; a narrower window gets the iPad portrait layout.
@@ -63,12 +65,16 @@ struct InsightsView: View {
 
     var body: some View {
         Reloader(id: loadKey, source: "insights") { try await load() } content: { data in
+            #if os(macOS)
+            if wide { MacInsights(insights: self, data: data) } else { medium(data) }
+            #else
             if wide { regular(data) } else if roomy { medium(data) } else { phone(data) }
+            #endif
         }
         .background(Theme.page)
         .navigationTitle("Insights")
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
         #endif
         .routeDestinations()
         .toolbar {
@@ -104,6 +110,28 @@ struct InsightsView: View {
         }
     }
 
+    /// The period's first and last day, `YYYY-MM-DD`, for a category's spending page.
+    var periodBounds: (start: String, end: String) {
+        switch period {
+        case .custom: return (APIDate.string(customStart), APIDate.string(customEnd))
+        default:
+            let current = BudgetModel.monthKey(today)
+            let first = switch period {
+            case .threeMonths: lastYear.suffix(3).first ?? current
+            case .year: String(current.prefix(4)) + "-01"
+            default: current
+            }
+            return (first + "-01", APIDate.string(today))
+        }
+    }
+
+    /// Where a "Where it went" row goes: its category's spending in the period, or the statement for "N more".
+    func route(_ row: Spend) -> AppRoute {
+        guard let id = row.categoryId else { return .statement }
+        let (start, end) = periodBounds
+        return .categorySpending(id, start: start, end: end)
+    }
+
     var periodLabel: String {
         switch period {
         case .month: return "in " + today.formatted(.dateTime.month(.wide))
@@ -117,8 +145,7 @@ struct InsightsView: View {
 
     /// The share of this month that has passed, today included: 9/30 on November 9.
     private var monthElapsed: Double {
-        let days = Double(Self.calendar.range(of: .day, in: .month, for: today)?.count ?? 30)
-        return Double(Self.calendar.component(.day, from: today)) / days
+        StatementModel.monthShare(from: Self.calendar.dateInterval(of: .month, for: today)?.start ?? today, through: today)
     }
 
     /// The four largest categories, then the rest as one grey row. Month and 3M compare with the months before.
@@ -133,7 +160,7 @@ struct InsightsView: View {
             let previous = earlier.compactMap { item.0.periods[$0] }
             let change: Double? = switch period {
             // The running month is compared with the same share of a usual month, not a whole one.
-            case .month: StatementModel.versusUsual(current: item.1, previous: previous.map { $0 * monthElapsed })
+            case .month: StatementModel.usual(item.1, periods: item.0.periods, month: months[0], share: monthElapsed)?.change
             case .threeMonths: StatementModel.versusUsual(current: item.1 / Double(max(months.count, 1)), previous: previous)
             default: nil
             }
@@ -185,7 +212,7 @@ struct InsightsView: View {
         }
     }
 
-    private var customRange: some View {
+    var customRange: some View {
         Card(padding: 12) {
             HStack {
                 DatePicker("From", selection: $customStart, in: ...customEnd, displayedComponents: .date)
@@ -208,7 +235,7 @@ struct InsightsView: View {
                     NetWorthOverview(history: data.netWorth, dashboard: data.dashboard, currency: currency)
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Reports").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary).padding(.leading, 4)
-                        ForEach(InsightsReport.all) { report in
+                        ForEach(InsightsReport.besideNetWorth) { report in
                             NavigationLink(value: report.route) { reportCard(report) }.buttonStyle(.plain)
                         }
                     }
@@ -229,7 +256,7 @@ struct InsightsView: View {
                 Card(padding: 18) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Reports").font(.headline.weight(.bold)).foregroundStyle(Theme.text)
-                        DividedRows(items: InsightsReport.all) { report in
+                        DividedRows(items: InsightsReport.besideNetWorth) { report in
                             NavigationLink(value: report.route) { reportRow(report).padding(.vertical, 10) }.buttonStyle(.plain)
                         }
                     }
@@ -241,7 +268,7 @@ struct InsightsView: View {
         }
     }
 
-    private func reportRow(_ report: InsightsReport) -> some View {
+    func reportRow(_ report: InsightsReport) -> some View {
         HStack(spacing: 14) {
             IconTile(symbol: report.symbol, tint: report.tint, background: report.tint.opacity(0.14), size: 36)
             VStack(alignment: .leading, spacing: 2) {
@@ -259,107 +286,16 @@ struct InsightsView: View {
     }
 }
 
-/// "Where it went": the period's spending by category, with each against its usual.
-private struct InsightsWhereCard: View {
-    /// iPhone rows, the iPad landscape table, or iPad portrait rows with the share and usual under the name.
-    enum Style { case phone, table, list }
-
-    let insights: InsightsView
-    let data: InsightsView.Data
-    let style: Style
-    private var table: Bool { style == .table }
-
-    var body: some View {
-        let (rows, total) = insights.spends(data)
-        Card(padding: style == .phone ? 16 : 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                HomeCardHeader(title: "Where it went", detail: "\(total.wholeMoney(insights.currency)) \(insights.periodLabel)",
-                               layout: style == .phone ? .phone : .pad)
-                if rows.isEmpty {
-                    Text("No spending in this period.").font(.subheadline).foregroundStyle(Theme.secondary)
-                } else {
-                    CategoryBar(segments: rows.map { .init(id: $0.id, label: $0.name, amount: $0.amount, color: $0.color) },
-                                total: total, height: 12)
-                    if table {
-                        HStack {
-                            Text("Category").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
-                            Text("Share").frame(width: 56, alignment: .trailing)
-                            Text("Vs usual").frame(width: 130, alignment: .trailing)
-                            Text("Spent").frame(width: 84, alignment: .trailing)
-                        }
-                        .font(.subheadline).foregroundStyle(Theme.secondary).padding(.top, 6)
-                        Divider()
-                    }
-                    DividedRows(items: rows) { row in self.row(row, total: total) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func row(_ row: InsightsView.Spend, total: Double) -> some View {
-        let color = row.change.map { abs($0) < 0.05 ? Theme.secondary : $0 > 0 ? Theme.warning : Theme.positive } ?? Theme.secondary
-        if style == .list {
-            listRow(row, total: total, color: color)
-        } else {
-            columns(row, total: total, color: color)
-        }
-    }
-
-    /// "Health & Personal Care / 17% of spending · 140% over usual", the amount on the right.
-    /// A row opens its category, and "N more" opens the income statement (iPadPInsights.dc.html).
-    private func listRow(_ row: InsightsView.Spend, total: Double, color: Color) -> some View {
-        NavigationLink(value: row.categoryId.map(AppRoute.category) ?? AppRoute.statement) {
-            HStack(spacing: 10) {
-                listLine(row, total: total, color: color)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func listLine(_ row: InsightsView.Spend, total: Double, color: Color) -> some View {
-        let share = Text(((total > 0 ? row.amount / total : 0)).formatted(.percent.precision(.fractionLength(0))) + " of spending")
-        let usual = row.change.map { Text(" \u{00B7} ") + Text(StatementModel.usualLabel($0)).foregroundStyle(color) } ?? Text("")
-        return HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 3).fill(row.color).frame(width: 12, height: 12)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                Text("\(share)\(usual)").font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(row.amount.wholeMoney(insights.currency)).font(.body.weight(.bold)).foregroundStyle(Theme.text)
-                .monospacedDigit().fixedSize()
-        }
-        .padding(.vertical, 9)
-    }
-
-    private func columns(_ row: InsightsView.Spend, total: Double, color: Color) -> some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3).fill(row.color).frame(width: 10, height: 10)
-            Text(row.name).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            if table {
-                Text((row.amount / total).formatted(.percent.precision(.fractionLength(0)))).foregroundStyle(Theme.secondary)
-                    .frame(width: 56, alignment: .trailing)
-            }
-            Text(row.change.map(StatementModel.usualLabel) ?? "").font(table ? .body : .caption.weight(.medium)).foregroundStyle(color)
-                .multilineTextAlignment(.trailing).frame(width: table ? 130 : 96, alignment: .trailing)
-            Text(row.amount.wholeMoney(insights.currency)).fontWeight(.bold).foregroundStyle(Theme.text)
-                .frame(minWidth: 70, alignment: .trailing)
-        }
-        .font(.body).monospacedDigit()
-        .padding(.vertical, table ? 11 : 8)
-    }
-}
-
 /// "Income and spending": income and spending bars by month. The running month is drawn lighter.
-private struct InsightsIncomeCard: View {
+struct InsightsIncomeCard: View {
     let insights: InsightsView
     let data: InsightsView.Data
     let months: [String]
     /// iPad and Mac: totals, a y axis and a legend.
     let axis: Bool
+    /// MacInsights shows the two totals as tiles over the card, so the card leaves them out and puts the saved share
+    /// beside the legend.
+    var totals = true
     @Environment(\.layoutWidth) private var width
 
     var body: some View {
@@ -380,13 +316,16 @@ private struct InsightsIncomeCard: View {
                             .font(.footnote.weight(.semibold)).foregroundStyle(saved >= 0 ? Theme.positive : Theme.negative)
                     }
                 }
-                if axis {
-                    let savedChip = saved.map {
-                        Chip(text: "Saved \($0.formatted(.percent.precision(.fractionLength(0)))) this year",
-                             tint: Theme.positive, background: Theme.positiveTint)
+                if axis && totals {
+                    let incomeTotal = months.reduce(0) { $0 + (byMonth[$1]?.income ?? 0) }
+                    let spendingTotal = months.reduce(0) { $0 + (byMonth[$1]?.expenses ?? 0) }
+                    // The rate covers the same 12 months as the header and the two totals beside it.
+                    let savedChip = StatementModel.savingsRate(income: incomeTotal, expenses: spendingTotal).map {
+                        Chip(text: "Saved \($0.formatted(.percent.precision(.fractionLength(0))))",
+                             tint: $0 >= 0 ? Theme.positive : Theme.negative, background: $0 >= 0 ? Theme.positiveTint : Theme.negativeTint)
                     }
-                    let income = total("Income", months.reduce(0) { $0 + (byMonth[$1]?.income ?? 0) })
-                    let spending = total("Spending", months.reduce(0) { $0 + (byMonth[$1]?.expenses ?? 0) })
+                    let income = total("Income", incomeTotal)
+                    let spending = total("Spending", spendingTotal)
                     if width == .medium {
                         // iPadPInsights.dc.html: the two totals split the card in half.
                         HStack(alignment: .bottom, spacing: 16) {
@@ -436,14 +375,22 @@ private struct InsightsIncomeCard: View {
                 }
                 .frame(height: axis ? 200 : 110)
                 .accessibilityLabel("Income and spending by month")
+                // MacInsights stretches the card to the height of the one beside it, with the legend at the bottom.
+                if !totals { Spacer(minLength: 0) }
                 if axis {
                     HStack(spacing: 16) {
                         swatch(Theme.positiveBar, "Income")
                         swatch(Theme.spendBar, "Spending")
+                        if !totals, let saved {
+                            Spacer()
+                            Text("Saved \(saved.formatted(.percent.precision(.fractionLength(0)))) this year")
+                                .fontWeight(.semibold).foregroundStyle(saved >= 0 ? Theme.positive : Theme.negative)
+                        }
                     }
                     .font(.subheadline).foregroundStyle(Theme.secondary)
                 }
             }
+            .frame(maxHeight: totals ? nil : .infinity, alignment: .top)
         }
     }
 
@@ -478,4 +425,7 @@ struct InsightsReport: Identifiable {
         InsightsReport(title: "Tax time", short: "Dividends and realized gains", long: "Dividends and realized gains",
                        symbol: "dollarsign.circle", tint: Theme.spendBar, route: .tax)
     ]
+
+    /// The reports beside the net worth card, whose Details already opens Net worth.
+    static let besideNetWorth = all.filter { $0.route != .netWorth }
 }

@@ -3,8 +3,8 @@ import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The income statement (Statement.dc.html on iPhone and iPad landscape, iPadPStatement.dc.html on iPad portrait,
-/// MacStatement.dc.html on the Mac): income and expenses by category for a year or a custom range, by month or
+/// The income statement (Statement.dc.html on iPhone, iPadStatement.dc.html on iPad landscape, iPadPStatement.dc.html on
+/// iPad portrait, MacStatement.dc.html on the Mac): income and expenses by category for a year or a custom range, by month or
 /// quarter. iPad portrait sets one month or quarter against the range's total. The running month is "so far": it is drawn
 /// lighter and its savings rate is left out, since a part month reads as an alarming negative rate.
 struct StatementView: View {
@@ -14,7 +14,6 @@ struct StatementView: View {
     @Environment(\.layoutWidth) private var width
     @Environment(\.layoutColumn) private var column
     /// The month or quarter iPad portrait compares with the range, by column id. Nil is the latest full one.
-    @State private var compared: String?
     @State private var range = Range.thisYear
     @State private var quarterly = false
     @State private var customStart = Calendar(identifier: .gregorian).date(byAdding: .month, value: -5, to: Fixtures.today)
@@ -22,6 +21,10 @@ struct StatementView: View {
     @State private var customEnd = Fixtures.today
     @State private var expanded: String?
     @State private var exporting: CSVExport?
+    #if os(macOS)
+    /// The month table instead of the category list (MacStatementList.dc.html), which is the default.
+    @AppStorage("statementTable") private var showsTable = false
+    #endif
 
     private static let calendar = Calendar(identifier: .gregorian)
     private var today: Date { Fixtures.today }
@@ -69,7 +72,13 @@ struct StatementView: View {
             let statement = statement(trends)
             #if os(macOS)
             Group {
-                if macDesign { MacStatementTable(view: self, statement: statement) } else { narrow(statement) }
+                if !macDesign {
+                    narrow(statement)
+                } else if showsTable {
+                    MacStatementTable(view: self, statement: statement)
+                } else {
+                    MacStatementList(view: self, statement: statement)
+                }
             }
             .toolbar { macToolbar(statement) }
             .fileExporter(
@@ -80,20 +89,25 @@ struct StatementView: View {
             #else
             narrow(statement)
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: export(statement), preview: SharePreview(export(statement).name)) {
-                            Image(systemName: "square.and.arrow.up")
+                    // The wide layout puts the range menu before its own share button.
+                    if !usesWideLayout {
+                        ToolbarItem(placement: .primaryAction) {
+                            // iPadPStatement and DuoInnerStatement label it "Export CSV"; the iPhone keeps the symbol.
+                            ShareLink(item: export(statement), preview: SharePreview(export(statement).name)) {
+                                if width == .compact {
+                                    Image(systemName: "square.and.arrow.up")
+                                } else {
+                                    Text("Export CSV")
+                                }
+                            }
+                            .accessibilityLabel("Export as CSV")
                         }
-                        .accessibilityLabel("Export as CSV")
                     }
                 }
             #endif
         }
         .background(Theme.page)
-        .navigationTitle("Income statement")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
+        .pushedPageTitle("Income statement")
     }
 
     func export(_ statement: Statement) -> CSVExport {
@@ -103,6 +117,14 @@ struct StatementView: View {
     }
 
     var isCustom: Bool { range == .custom }
+
+    /// A category's transactions over the range, or over `months` (one table column) inside it.
+    func spendingRoute(_ categoryId: Int?, months: [String]? = nil) -> AppRoute? {
+        guard let categoryId else { return nil }
+        let range = (APIDate.string(bounds.start), APIDate.string(bounds.end))
+        let (start, end) = months.map { CategorySpendingModel.bounds(of: $0, within: range) } ?? range
+        return .categorySpending(categoryId, start: start, end: end)
+    }
 
     var rangeText: String {
         let (start, end) = bounds
@@ -125,9 +147,10 @@ struct StatementView: View {
 
     @ToolbarContentBuilder
     private func macToolbar(_ statement: Statement) -> some ToolbarContent {
+        // MacStatementList: range, Month and Quarter, then the Table toggle, left of the inspector (`.automatic`).
         // Narrower windows have the range and columns in the content.
         if macDesign {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .automatic) {
                 Picker("Range", selection: $range) {
                     Text("This year").tag(Range.thisYear)
                     Text("Last year").tag(Range.lastYear)
@@ -135,11 +158,15 @@ struct StatementView: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .automatic) {
                 SegmentBar("Columns", options: [(false, "Month"), (true, "Quarter")], selection: $quarterly).fixedSize()
             }
+            ToolbarItem(placement: .automatic) {
+                Toggle("Table", systemImage: "tablecells", isOn: $showsTable).toggleStyle(.button).macTitleAndIcon()
+                    .help("Show every month side by side")
+            }
         }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItem(placement: .automatic) {
             Button("Export CSV", systemImage: "square.and.arrow.down") { exporting = export(statement) }.macTitleAndIcon()
         }
     }
@@ -147,10 +174,21 @@ struct StatementView: View {
 
     // MARK: iPhone and iPad, and narrower Mac windows
 
+    /// A `.wide` column on iOS gets iPadStatement.dc.html. A Mac window too narrow for its own designs keeps the list.
+    private var usesWideLayout: Bool {
+        #if os(iOS)
+        width == .wide
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private func narrow(_ statement: Statement) -> some View {
         if width == .medium {
-            StatementCompare(view: self, statement: statement, quarterly: $quarterly, range: $range, compared: $compared)
+            StatementCompare(view: self, statement: statement, quarterly: $quarterly, range: $range)
+        } else if usesWideLayout {
+            StatementWide(view: self, statement: statement, range: $range, quarterly: $quarterly)
         } else {
             list(statement)
         }
@@ -227,7 +265,8 @@ struct StatementView: View {
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows the amount by month")
                     if expanded == line.id {
-                        StatementLineChart(line: line, columns: statement.columns, color: color(line), currency: currency, sign: sign)
+                        StatementLineChart(line: line, columns: statement.columns, color: color(line), currency: currency, sign: sign,
+                                           route: spendingRoute(line.categoryId))
                             .padding(.bottom, 12)
                     }
                 }
@@ -246,7 +285,10 @@ struct StatementView: View {
             IconTile(symbol: icon.0, tint: icon.1, background: icon.1.opacity(0.14), size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text("\(shareText) of \(kind)").font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
+                // "100%" on iPhone, where "of income" didn't fit beside the sparkline. One rule for the whole card, so
+                // neighbouring rows don't mix "100%" with "<1% of income".
+                Text(width == .compact ? shareText : "\(shareText) of \(kind)")
+                    .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             Sparkline(values: statement.columns.map { line.value(in: $0) }, partial: statement.columns.map(\.isPartial), color: color)
@@ -301,36 +343,7 @@ private struct StatementSummaryCard: View {
                     }
                 }
                 .font(.footnote).foregroundStyle(Theme.secondary)
-                Chart {
-                    ForEach(statement.columns) { column in
-                        let opacity = column.isPartial ? 0.45 : 1
-                        BarMark(x: .value("Period", column.id), y: .value("Amount", statement.income(in: column)), width: .ratio(0.75))
-                            .foregroundStyle(Theme.positiveBar.opacity(opacity)).position(by: .value("Kind", "Income"))
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
-                        BarMark(x: .value("Period", column.id), y: .value("Amount", statement.expenses(in: column)), width: .ratio(0.75))
-                            .foregroundStyle(Theme.spendBar.opacity(opacity)).position(by: .value("Kind", "Expenses"))
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
-                    }
-                }
-                .chartYAxis(.hidden)
-                .chartXAxis {
-                    AxisMarks(values: statement.columns.map(\.id)) { value in
-                        AxisValueLabel {
-                            let column = statement.columns.first { $0.id == value.as(String.self) }
-                            Text(column.map { $0.label.hasPrefix("Q") ? $0.label : String($0.label.prefix(1)) } ?? "")
-                        }
-                    }
-                }
-                .barSelection(
-                    labels: statement.columns.map(\.id),
-                    tops: statement.columns.map { max(statement.income(in: $0), statement.expenses(in: $0)) }
-                ) { index in
-                    let column = statement.columns[index]
-                    return [column.title, "Income \(statement.income(in: column).wholeMoney(currency))",
-                            "Expenses \(statement.expenses(in: column).wholeMoney(currency))"]
-                }
-                .frame(height: 96)
-                .accessibilityLabel("Income and expenses by period")
+                StatementBars(statement: statement, currency: currency).frame(height: 96)
             }
         }
     }
@@ -375,6 +388,8 @@ private struct StatementLineChart: View {
     let currency: String
     /// 1 for income, -1 for expenses, as in the rows.
     let sign: Double
+    /// The line's transactions over the range; nil for a line without a category.
+    let route: AppRoute?
 
     var body: some View {
         let full = columns.filter { !$0.isPartial }
@@ -414,9 +429,16 @@ private struct StatementLineChart: View {
                  MoneyText.format(sign * line.value(in: columns[index]), currency: currency, signed: sign > 0, cents: false)]
             }
             .frame(height: 80)
-            if let highest {
-                Text("Highest: \(highest.0.label) at \(highest.1.wholeMoney(currency))").font(.footnote).foregroundStyle(Theme.secondary)
+            Divider()
+            HStack {
+                if let highest { Text("Highest: \(highest.0.label) at \(highest.1.wholeMoney(currency))").foregroundStyle(Theme.secondary) }
+                Spacer()
+                if let route {
+                    NavigationLink(value: route) { Text("See transactions").fontWeight(.semibold).foregroundStyle(Theme.accent) }
+                        .buttonStyle(.plain)
+                }
             }
+            .font(.footnote)
         }
         .padding(12)
         .background(Theme.page, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

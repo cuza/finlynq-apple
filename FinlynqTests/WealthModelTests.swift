@@ -350,3 +350,35 @@ struct WealthModelTests {
         #expect(WealthModel.cashNote(check: nil, latestIn: nil) == nil)
     }
 }
+
+extension WealthModelTests {    @Test func rowBalancesWorkBackFromTheCurrentBalance() throws {
+        let rows = [try transaction(1, "2026-11-09", -142.8), try transaction(2, "2026-11-07", -500), try transaction(3, "2026-11-07", 100)]
+        let balances = WealthModel.rowBalances(rows, current: 1000)
+        #expect(balances[1] == 1000)
+        #expect(abs((balances[2] ?? 0) - 1142.8) < 0.001)
+        #expect(abs((balances[3] ?? 0) - 1642.8) < 0.001)
+    }
+}
+
+extension WealthModelTests {
+    @Test func accountSeriesDropsThePaddingBeforeTheAccountOpened() throws {
+        // Before account 2 opened, its member is zero: those days are padding and are dropped.
+        let padded = try JSONDecoder().decode([NetWorthHistory.Point].self, from: Data("""
+        [{"date":"2026-11-07","value":5,"members":[{"id":1,"value":5},{"id":2,"value":0}]},{"date":"2026-11-08","value":100,\
+        "members":[{"id":1,"value":40},{"id":2,"value":60}]}]
+        """.utf8))
+        #expect(WealthModel.accountSeries(padded, accountId: 2).map(\.value) == [60])
+    }
+
+    @Test func cashTitleUsesTheSharedGroup() throws {
+        func balance(_ id: Int, _ group: String) throws -> Dashboard.Balance {
+            let json = """
+            {"accountId":\(id),"accountName":"A","accountType":"A","accountGroup":"\(group)","currency":"USD","archived":false,\
+            "isInvestment":false,"balance":1,"convertedBalance":1}
+            """
+            return try JSONDecoder().decode(Dashboard.Balance.self, from: Data(json.utf8))
+        }
+        #expect(WealthModel.cashTitle([try balance(1, "Banks"), try balance(2, "Banks")]) == "Banks")
+        #expect(WealthModel.cashTitle([try balance(1, "Banks"), try balance(2, "Property")]) == "Cash")
+    }
+}

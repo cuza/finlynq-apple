@@ -6,7 +6,10 @@ struct GoalsView: View {
     var segment: Binding<PlanSegment>?
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
+    @Environment(\.layoutColumn) private var column
     @State private var showCompleted = false
+    /// The goal beside the list in a `.wide` column (iPadGoals.dc.html).
+    @State private var selected: Int?
     @Environment(\.presentEditor) private var present
 
     var body: some View {
@@ -16,21 +19,50 @@ struct GoalsView: View {
         .background(Theme.page)
         .navigationTitle(segment == nil ? "Goals" : "Plan")
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
         #endif
         .routeDestinations(segment == nil)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("New goal", systemImage: "target") { present(.newGoal) }.macTitleAndIcon()
+                Button("New goal".macTitleCase, systemImage: "plus") { present(.newGoal) }.pageActionLabel()
             }
         }
     }
 
+    @ViewBuilder
     private func content(_ goals: [Goal]) -> some View {
+        #if os(iOS)
+        if width == .wide && segment == nil, let current = paneGoal(goals) {
+            HStack(spacing: 0) {
+                ScrollView { list(goals, selected: current).padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 12) }
+                    .frame(width: 396)
+                Divider()
+                GoalDetailView(goalId: current, style: .pane).id(current).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            ScrollView { list(goals, selected: nil).padding(.horizontal, width == .wide ? 28 : 20).padding(.top, 4).padding(.bottom, 12) }
+        }
+        #else
+        // MacGoals.dc.html in a Mac window wide enough for its table, else the cards.
+        if segment == nil, LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.goals) {
+            MacGoals(goals: goals)
+        } else {
+            ScrollView { list(goals, selected: nil).padding(.horizontal, width == .wide ? 28 : 20).padding(.top, 4).padding(.bottom, 12) }
+        }
+        #endif
+    }
+
+    /// The selected goal while it is still listed, else the first open goal.
+    private func paneGoal(_ goals: [Goal]) -> Int? {
+        goals.first { $0.id == selected }?.id ?? goals.first { $0.status != "completed" }?.id
+    }
+
+    /// The goal cards. With `selected`, a tap selects a card for the pane beside the list instead of pushing it.
+    private func list(_ goals: [Goal], selected current: Int?) -> some View {
         let active = goals.filter { $0.status != "completed" }
         let completed = goals.filter { $0.status == "completed" }
-        let wide = width == .wide
-        return ScrollView {
+        let wide = width == .wide && current == nil
+        return Group {
             VStack(spacing: 12) {
                 if let segment { SegmentBar("Plan page", options: PlanSegment.options, selection: segment) }
                 if goals.isEmpty {
@@ -39,12 +71,16 @@ struct GoalsView: View {
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 360 : 300), spacing: 14, alignment: .top)], spacing: 12) {
                     ForEach(active) { goal in
-                        NavigationLink(value: AppRoute.goal(goal.id)) { GoalCard(goal: goal) }.buttonStyle(.plain)
+                        let card = GoalCard(goal: goal, sharing: GoalStyle.sharing(goal, in: goals), selected: goal.id == current)
+                        if current != nil {
+                            Button { selected = goal.id } label: { card }.buttonStyle(.plain)
+                        } else {
+                            NavigationLink(value: AppRoute.goal(goal.id)) { card }.buttonStyle(.plain)
+                        }
                     }
                 }
                 if !completed.isEmpty { completedCard(completed) }
             }
-            .padding(.horizontal, wide ? 28 : 20).padding(.top, 4).padding(.bottom, 12)
         }
     }
 
@@ -123,16 +159,32 @@ enum GoalStyle {
         }
     }
 
-    /// "Emergency fund · Savings": the type and the linked accounts.
+    /// "Emergency fund · Savings": the type and the linked accounts. A savings goal on one account named Savings reads
+    /// "Savings account" (Goals.dc.html), not "Savings · Savings".
     static func subtitle(_ goal: Goal) -> String {
-        ([GoalModel.typeName(goal.type)] + (goal.accounts ?? [])).joined(separator: " \u{00B7} ")
+        let type = GoalModel.typeName(goal.type)
+        let accounts = goal.accounts ?? []
+        if accounts.count == 1, accounts[0].caseInsensitiveCompare(type) == .orderedSame { return "\(accounts[0]) account" }
+        return ([type] + accounts).joined(separator: " \u{00B7} ")
     }
 
     static func deadline(_ goal: Goal) -> Date? { goal.deadline.flatMap(APIDate.parse) }
+
+    static func accountIds(_ goal: Goal) -> [Int] { goal.accountIds ?? goal.accountId.map { [$0] } ?? [] }
+
+    /// The other open goals linked to one of `goal`'s accounts, which count the same money.
+    static func sharing(_ goal: Goal, in goals: [Goal]) -> [Goal] {
+        let ids = Set(accountIds(goal))
+        return goals.filter { $0.id != goal.id && $0.status != "completed" && !ids.isDisjoint(with: accountIds($0)) }
+    }
 }
 
 struct GoalCard: View {
     let goal: Goal
+    /// Other goals counting the same account's money.
+    var sharing: [Goal] = []
+    /// Outlined in the accent, for the goal shown beside the list.
+    var selected = false
 
     var body: some View {
         let amounts = GoalModel.amounts(goal)
@@ -164,25 +216,36 @@ struct GoalCard: View {
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 ProgressLine(value: fraction, color: icon.color, height: 8)
                 Divider().padding(.vertical, 2)
-                let remainingStat = stat("Remaining", remaining.wholeMoney(amounts.currency))
-                let neededStat = stat("Needed", needed.map { "\($0.wholeMoney(amounts.currency))/mo" } ?? "No date")
-                let targetStat = stat("Target", deadline.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "No date")
-                // Three in a row when they fit at full size, else the target moves to a second row.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top) { remainingStat; neededStat; targetStat }
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .top) { remainingStat; neededStat }
-                        targetStat
+                // Goals.dc.html: what it needs a month by its date, or what remains with a prompt for a date.
+                if let deadline, let needed {
+                    HStack(alignment: .top) {
+                        stat("Needed", "\(needed.wholeMoney(amounts.currency)) / month")
+                        stat("Target date", deadline.formatted(.dateTime.month(.abbreviated).year()))
+                    }
+                } else {
+                    HStack(alignment: .top) {
+                        stat("Remaining", remaining.wholeMoney(amounts.currency))
+                        stat("Target date", "Set a date", color: Theme.accent)
                     }
                 }
+                if !sharing.isEmpty {
+                    let account = goal.accounts?.first ?? "an account"
+                    SharedBalanceNote(text: "Shares \(account) with \(sharing.map(\.displayName).joined(separator: ", ")). "
+                        + "Both count the same \(amounts.current.wholeMoney(amounts.currency)).")
+                }
+            }
+        }
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2)
             }
         }
     }
 
-    private func stat(_ label: String, _ value: String) -> some View {
+    private func stat(_ label: String, _ value: String, color: Color = Theme.text) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.footnote).foregroundStyle(Theme.secondary)
-            Text(value).font(.body.weight(.bold)).foregroundStyle(Theme.text).monospacedDigit().fixedSize()
+            Text(value).font(.body.weight(.bold)).foregroundStyle(color).monospacedDigit().fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

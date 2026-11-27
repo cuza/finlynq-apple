@@ -25,6 +25,8 @@ struct RootView: View {
     /// The shell on screen: tabs (true) or sidebar. It follows the size class only after the place is handed over,
     /// so the old shell's stacks are still there to read from.
     @State private var showsTabs: Bool?
+    /// The Mac's detail column is `.wide` with the sidebar showing, so Debts lays out its loans beside the list.
+    @State private var detailWide = false
 
     enum Tab: String, CaseIterable {
         case home = "Home", activity = "Activity", plan = "Plan", wealth = "Wealth", insights = "Insights"
@@ -92,6 +94,18 @@ struct RootView: View {
             .sheet(isPresented: $showAdd) { AddSheet() }
             .modifier(ShellEditorHost(editor: $editor, popPage: popPage))
             .environment(\.showSettings, ShellAction(host: "root") { place.showsSettings = true })
+            .environment(\.showAdd, ShellAction(host: "root") { showAdd = true })
+            #if os(macOS)
+            .environment(\.openTransaction, ShellAction(host: "root") { showInActivity($0) })
+            .focusedSceneValue(\.shellCommands, ShellCommandActions(
+                add: { showAdd = true }, importStatement: { editor = .importStatement }, open: openSidebarPage,
+                refresh: { Task { await session.didSave() } },
+                find: {
+                    activity.focusesSearch = true
+                    openSidebarPage(.activity)
+                }
+            ))
+            #endif
             #if DEBUG
             .debugSheet()
             #endif
@@ -209,14 +223,14 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(280)
             #endif
         } detail: {
-            NavigationStack(path: $place.detailPath) {
+            NavigationStack(path: detailPath) {
                 Group {
                     switch place.sidebar {
                     case .route(.home): HomeView()
                     case .route(.activity): ActivityView(store: activity)
                     case .route(.accounts): WealthView()
                     case .route(.investments): InvestmentsView()
-                    case .route(.debts): DebtsView()
+                    case .route(.debts): DebtsView(loan: place.debtsLoan)
                     case .route(.budget): BudgetView()
                     case .route(.bills): BillsView()
                     case .route(.goals): GoalsView()
@@ -232,19 +246,29 @@ struct RootView: View {
             }
             .measuresLayoutWidth()
             // iPadPSettings has no + on Settings.
-            .modifier(ShellToolbar(add: addButton, hidden: place.sidebar == .settings))
+            .modifier(ShellToolbar(add: addButton, hidden: place.sidebar == .settings || macPageAddsItself))
         }
         #if os(macOS)
+        .modifier(MacInspectorHost())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+            activity.wideLayout = $0 >= Self.activityInspectorWindow
+            detailWide = $0 - Self.macSidebarWidth >= LayoutWidth.wideMinimum
+        }
         // The sidebar and a `.medium` column always fit. Screens lay out to the column, so the window doesn't grow
         // to fit them (FinlynqApp's `.contentMinSize`).
         .frame(minWidth: Self.macMinimumWidth, minHeight: 500)
-        // Typing here filters Activity, and opens it from any other page.
-        .searchable(
-            text: $activity.search, placement: .toolbar,
-            prompt: place.sidebar == .route(.activity) ? "Payee, note, tag or amount" : "Search"
-        )
         #endif
         .onChange(of: activity.search) { if !activity.search.isEmpty { place.showSearch() } }
+    }
+
+    /// Mac root pages with a search field put the + before it themselves (`ShellAddButton`), as the search field is
+    /// the last item in a page's toolbar.
+    private var macPageAddsItself: Bool {
+        #if os(macOS)
+        (place.sidebar == .route(.activity) || place.sidebar == .route(.investments)) && place.detailPath.isEmpty
+        #else
+        false
+        #endif
     }
 
     #if os(macOS)
@@ -252,7 +276,61 @@ struct RootView: View {
     /// The Mac sidebar beside the narrowest `.medium` column, with 12pt to spare for the divider and rounding, so the
     /// smallest window never measures just under `.medium`.
     static let macMinimumWidth = macSidebarWidth + LayoutWidth.mediumMinimum + 12
+    /// The sidebar, Activity's 760pt table and a 320pt inspector side by side. Narrower windows get the list layouts.
+    static let activityInspectorWindow: CGFloat = macSidebarWidth + 760 + 320
     #endif
+
+    /// The detail column's pages. On the Mac a link to a sidebar page (Home's "Show all", Accounts' Investments card)
+    /// selects that page in the sidebar instead of pushing a second copy under the current one, and a loan opens in
+    /// Debts beside the other loans when the column is wide enough for both.
+    private var detailPath: Binding<NavigationPath> {
+        Binding { place.detailPath } set: { path in
+            #if os(macOS)
+            if path.count == place.detailPath.count + 1, let route = path.lastRoute {
+                switch route {
+                case .home, .activity, .budget, .bills, .goals, .accounts, .investments, .debts, .insights:
+                    return openSidebarPage(route)
+                case .loan(let id) where place.sidebar != .route(.debts) && detailWide:
+                    openSidebarPage(.debts)
+                    place.debtsLoan = id
+                    return
+                case .transaction(let id): return showInActivity(id)
+                default: break
+                }
+            }
+            #endif
+            place.detailPath = path
+        }
+    }
+
+    #if os(macOS)
+    /// A transaction opened from a Mac page (Home, Category, Account, Category spending) shows as Activity shows it:
+    /// selected in its month, with the inspector. A window too narrow for the inspector, or a transaction that can't
+    /// be loaded, pushes its page instead.
+    private func showInActivity(_ id: Int) {
+        var page = place.detailPath
+        page.append(AppRoute.transaction(id))
+        guard activity.wideLayout else { return place.detailPath = page }
+        Task {
+            guard let row = try? await session.api.transaction(id: id) else { return place.detailPath = page }
+            activity.search = ""
+            activity.accountId = nil
+            activity.categoryId = nil
+            activity.uncategorizedOnly = false
+            activity.showsCalendar = false
+            activity.month = Calendar(identifier: .gregorian).dateInterval(of: .month, for: row.day)?.start ?? activity.month
+            activity.selected = id
+            activity.selection = [id]
+            openSidebarPage(.activity)
+        }
+    }
+    #endif
+
+    private func openSidebarPage(_ route: AppRoute) {
+        place.sidebar = .route(route)
+        place.detailPath = NavigationPath()
+        place.debtsLoan = nil
+    }
 
     /// The sidebar's selection. Picking another page starts it without pushed pages.
     private var sidebarSelection: Binding<SidebarItem?> {
@@ -260,18 +338,11 @@ struct RootView: View {
             guard let item, item != place.sidebar else { return }
             place.sidebar = item
             place.detailPath = NavigationPath()
+            place.debtsLoan = nil
         }
     }
 
-    /// The prominent + button: an icon on iPhone and iPad, "+ Add" on the Mac.
-    private var addButton: some View {
-        Button("Add", systemImage: "plus") { showAdd = true }
-            .macTitleAndIcon()
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut("n")
-            .help("Add transaction (Command-N)")
-            .accessibilityIdentifier("addButton")
-    }
+    private var addButton: some View { ShellAddButton() }
 
     /// A sidebar row. `count` shows as the row's badge (the Activity review count). The tag is the outermost
     /// modifier, so List selection finds it; a `.badge` after `.tag` hid the Activity row's selection.
@@ -289,9 +360,15 @@ private struct ShellToolbar<Add: View>: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-                .toolbar { if !hidden { ToolbarItem(placement: .primaryAction) { add } } }
+                .toolbar { if !hidden { ToolbarItem(placement: Self.placement) { add } } }
         }
     }
+    /// The Mac keeps Add in the page's share of the toolbar, left of an inspector; iOS pins it to the trailing end.
+    #if os(macOS)
+    private static var placement: ToolbarItemPlacement { .automatic }
+    #else
+    private static var placement: ToolbarItemPlacement { .primaryAction }
+    #endif
 }
 
 /// Maps a route to its screen. Routes whose screens are not built yet show a placeholder.
@@ -301,7 +378,10 @@ struct RouteDestination: View {
     /// A pushed page doesn't inherit the column's `layoutWidth` (screens register their destinations), so each page
     /// measures its own width.
     var body: some View {
-        destination.measuresLayoutWidth()
+        destination.modifier(PushedAddButton()).measuresLayoutWidth()
+        #if os(macOS)
+            .macInspectorPage()
+        #endif
         #if DEBUG
             .onAppear {
                 if let current = DebugRoute.current, route == current.pushed || route == current.phonePush { DebugRoute.markReady() }
@@ -326,6 +406,7 @@ struct RouteDestination: View {
         case .goals: GoalsView()
         case .insights: InsightsView()
         case .category(let id): CategoryDetailView(categoryId: id)
+        case let .categorySpending(id, start, end): CategorySpendingView(categoryId: id, start: start, end: end)
         case .goal(let id): GoalDetailView(goalId: id)
         case .statement: StatementView()
         case .netWorth: NetWorthView()
@@ -383,6 +464,17 @@ extension View {
     func macTitleAndIcon() -> some View {
         #if os(macOS)
         labelStyle(.titleAndIcon)
+        #else
+        self
+        #endif
+    }
+}
+
+extension String {
+    /// A button title in title case on the Mac ("Add Bill"), as Mac buttons are, and as written on iOS ("Add bill").
+    var macTitleCase: String {
+        #if os(macOS)
+        split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
         #else
         self
         #endif

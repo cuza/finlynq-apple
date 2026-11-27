@@ -9,6 +9,7 @@ struct WealthView: View {
     /// The shell: the sidebar names this page Accounts, the tab bar names it Wealth.
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.layoutWidth) private var width
+    @Environment(\.layoutColumn) private var column
     @State private var data: WealthData?
     @State private var error: String?
     @Environment(\.presentEditor) private var present
@@ -31,6 +32,15 @@ struct WealthView: View {
 
     private var isWide: Bool { width == .wide }
 
+    /// MacAccounts.dc.html: the accounts table needs about 900pt; a narrower window gets the iPad layout.
+    private var macDesign: Bool {
+        #if os(macOS)
+        LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.accounts)
+        #else
+        false
+        #endif
+    }
+
     private var title: String {
         #if os(macOS)
         "Accounts"
@@ -41,21 +51,28 @@ struct WealthView: View {
 
     var body: some View {
         LoadState(value: data, error: error, retry: reload) { data in
+            #if os(macOS)
+            if macDesign { MacAccounts(data: data, retry: reload) } else { ScrollView { content(data) } }
+            #else
             ScrollView { content(data) }
+            #endif
         }
         .background(Theme.page)
         .navigationTitle(title)
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
         #endif
         .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
-        .task(id: "\(session.revision)|\(width == .compact)") { await load() }
+        .task(id: "\(session.revision)|\(width)|\(macDesign)") { await load() }
         .refreshable { await load() }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Add account", systemImage: "rectangle.stack.badge.plus") { present(.addAccount) }
-                    .macTitleAndIcon()
-                    .help("Add an account")
+            // MacAccounts adds its own, after Payoff Plan.
+            if !macDesign {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add account", systemImage: "rectangle.stack.badge.plus") { present(.addAccount) }
+                        .pageActionLabel()
+                        .help("Add an account")
+                }
             }
         }
     }
@@ -69,11 +86,7 @@ struct WealthView: View {
         let cash = CashSection(balances: WealthModel.cash(data.dashboard.balances), notes: data.cashNotes, currency: currency, icons: rich)
         let debts = DebtsSection(data: data, currency: currency, icons: rich) { Task { await load() } }
         if isWide {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 16) { netWorth; investments }.frame(maxWidth: .infinity)
-                VStack(spacing: 16) { cash; debts }.frame(maxWidth: .infinity)
-            }
-            .padding(20)
+            WealthWideLayout(data: data) { Task { await load() } }
         } else {
             VStack(spacing: 12) { netWorth; investments; cash; debts }
                 .padding(.horizontal, 20).padding(.vertical, 8)
@@ -95,7 +108,15 @@ struct WealthView: View {
         }
         let payments = await latestIn
         var notes: [Int: String] = [:]
-        for id in ids { notes[id] = WealthModel.cashNote(check: checks[id], latestIn: payments[id]) }
+        for id in ids {
+            // iPadAccounts.dc.html: the short form, so the note fits on one line beside two amounts.
+            if isWide && !macDesign, let check = checks[id], let date = check.anchorDate, check.bankSideLatest != nil,
+               check.status == "balanced" || check.delta.map({ abs($0) < 0.005 }) == true {
+                notes[id] = "Matches bank, \(date.monthDay)"
+            } else {
+                notes[id] = WealthModel.cashNote(check: checks[id], latestIn: payments[id])
+            }
+        }
         return notes
     }
 
@@ -155,7 +176,7 @@ private struct NetWorthSplitCard: View {
                 }
                 if let change = HomeModel.change(history) {
                     let text = HomeModel.signedChange(change.amount, percent: change.percent, currency: currency)
-                    ChangePill(text: text + " past year", isUp: change.amount >= 0)
+                    ChangePill(text: text + " " + (HomeModel.sinceLabel(history, period: "1y") ?? "past year"), isUp: change.amount >= 0)
                 }
                 if total > 0 {
                     AllocationBar(segments: [(split.assets / total, Theme.accent), (abs(split.debts) / total, Theme.spendBar)])
@@ -273,7 +294,7 @@ struct WealthSectionHeader<Trailing: View>: View {
     }
 }
 
-private struct CashSection: View {
+struct CashSection: View {
     let balances: [Dashboard.Balance]
     let notes: [Int: String]
     let currency: String
@@ -282,8 +303,8 @@ private struct CashSection: View {
     var body: some View {
         if !balances.isEmpty {
             VStack(spacing: 8) {
-                WealthSectionHeader(title: "Cash") {
-                    Text(balances.reduce(0) { $0 + $1.convertedBalance }.wholeMoney(currency))
+                WealthSectionHeader(title: WealthModel.cashTitle(balances)) {
+                    Text(balances.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: balances.map(\.currency)))
                         .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.secondary)
                 }
                 Card(padding: 0) {
@@ -311,7 +332,8 @@ private struct DebtsSection: View {
         let debts = WealthModel.debts(data.dashboard.balances)
         if !debts.isEmpty {
             VStack(spacing: 8) {
-                WealthSectionHeader(title: "Debts \u{00B7} " + debts.reduce(0) { $0 + $1.convertedBalance }.wholeMoney(currency)) {
+                let owed = debts.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: debts.map(\.currency))
+                WealthSectionHeader(title: "Debts \u{00B7} " + owed) {
                     NavigationLink("Payoff plan", value: AppRoute.debts)
                         .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
                 }
@@ -353,7 +375,8 @@ private struct DebtsSection: View {
     }
 }
 
-/// An account row: bold name with an optional grey detail line, and the balance in the account's currency.
+/// An account row: bold name with an optional grey detail line, and the balance (converted, over the account's own
+/// currency when they differ).
 struct AccountLine: View {
     let name: String
     let detail: String?
@@ -370,8 +393,7 @@ struct AccountLine: View {
                 if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2) }
             }
             Spacer(minLength: 8)
-            Text(MoneyText.format(amount, currency: currency))
-                .font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.text).fixedSize()
+            RowAmount(amount: amount, currency: currency, font: .body.weight(.semibold))
         }
         .padding(.vertical, detail == nil ? 14 : 12)
         .contentShape(Rectangle())

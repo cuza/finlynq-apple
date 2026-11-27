@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-/// The import sheet's state (Import.dc.html): pick an account and a statement, preview it, then upload it.
+/// The import sheet's state (Import.dc.html and ImportMapping.dc.html): pick an account and a statement, preview it, then upload it.
 /// The upload goes through `POST /api/import/staging/upload`, like the web Import page: the server runs the
 /// account's rules and what they don't book waits in Review.
 @Observable
@@ -12,8 +12,16 @@ final class ImportModel {
     var accountId: Int?
     private(set) var file: UploadFile?
     private(set) var summary: Summary?
-    /// The CSV columns the server read: date, payee and amount header names.
-    private(set) var columns: [String] = []
+    /// A CSV's cells, read on the device for the mapping editor. Empty for OFX and QFX.
+    private(set) var records: [[String]] = []
+    /// What each CSV column holds: as detected, as saved for the account, or as the user changed it.
+    private(set) var mapping: ImportColumns?
+    /// The mapping as detected from the file, which "Changed" and Reset compare with.
+    private(set) var detected: ImportColumns?
+    /// The mapping is the one saved for this account (`ImportColumns.saved`).
+    private(set) var isSaved = false
+    /// What the preview and upload send: the picked file, or a CSV with Finlynq's headers once the mapping changed.
+    private var sent: UploadFile?
     var endingBalance = ""
     var error: String?
     private(set) var isWorking = false
@@ -43,31 +51,67 @@ final class ImportModel {
         }
     }
 
-    /// Parses the file on the server without saving it. A bank CSV with no Account column comes back unmapped, so
-    /// it is parsed again with its date, payee and amount columns and the chosen account as the default.
+    /// The header names of the columns the mapping reads, in file order ("Date", "Description", "Amount").
+    var columns: [String] {
+        guard let mapping else { return [] }
+        return zip(mapping.headers(records), mapping.fields).filter { $0.1 != .skip }.map(\.0)
+    }
+
+    /// Reads the file: a CSV's cells on the device, then the preview on the server. A CSV whose headers match the
+    /// mapping saved for the account is read with that mapping.
     func pick(_ file: UploadFile, api: APIClient, accountName: String?) async {
         if let message = Self.check(filename: file.filename) {
             error = message
             return
         }
         self.file = file
+        records = (file.filename as NSString).pathExtension.lowercased() == "csv" ? ImportColumns.records(file.data) : []
+        detected = records.isEmpty ? nil : ImportColumns.detect(records)
+        let saved = detected.flatMap { found in accountId.flatMap { ImportColumns.saved(accountId: $0, headers: found.headers(records)) } }
+        mapping = saved ?? detected
+        isSaved = saved != nil
+        await preview(api: api, accountName: accountName)
+    }
+
+    /// Reads the file with new columns (the mapping editor). `remember` saves them for the account, or forgets the
+    /// saved ones. Detected columns preview the file as picked; changed ones preview a CSV built from them.
+    func apply(_ columns: ImportColumns, remember: Bool, api: APIClient, accountName: String?) async {
+        mapping = columns
+        if let accountId {
+            ImportColumns.save(remember ? columns : nil, headers: columns.headers(records), accountId: accountId)
+            isSaved = remember
+        }
+        await preview(api: api, accountName: accountName)
+    }
+
+    /// Parses the file on the server without saving it. A bank CSV with no Account column comes back unmapped, so
+    /// it is parsed again with its date, payee and amount columns and the chosen account as the default.
+    private func preview(api: APIClient, accountName: String?) async {
+        guard var upload = file else { return }
         summary = nil
-        columns = []
         result = nil
         error = nil
+        if let mapping, mapping != detected {
+            let rows = mapping.read(records).rows
+            guard !rows.isEmpty else {
+                error = "No rows could be read with these columns."
+                return
+            }
+            upload = UploadFile(filename: upload.filename, data: ImportColumns.csv(rows, account: accountName ?? ""))
+        }
+        sent = upload
         isWorking = true
         defer { isWorking = false }
         do {
-            var preview = try await api.importPreview(file: file)
+            var preview = try await api.importPreview(file: upload)
+            // The editor may have changed the columns while this preview was on its way.
+            guard sent?.data == upload.data else { return }
             if preview.type.hasPrefix("csv"), (preview.valid ?? []).isEmpty, (preview.duplicates ?? []).isEmpty {
-                guard let mapping = preview.suggestedMapping ?? Self.detectMapping(headers: preview.headers ?? []) else {
+                guard let mapping = preview.suggestedMapping ?? ImportColumns.detectMapping(headers: preview.headers ?? []) else {
                     error = "Finlynq couldn't find the date and amount columns in this file."
                     return
                 }
-                preview = try await api.importMapCSV(file: file, mapping: mapping, defaultAccount: accountName)
-                columns = [mapping.date, mapping.payee, mapping.amount].compactMap(\.self)
-            } else if preview.type == "csv" {
-                columns = preview.headers ?? []
+                preview = try await api.importMapCSV(file: upload, mapping: mapping, defaultAccount: accountName)
             }
             summary = Summary(preview)
         } catch {
@@ -78,7 +122,7 @@ final class ImportModel {
 
     /// Uploads the statement. Returns true when the server took it.
     func upload(api: APIClient) async -> Bool {
-        guard let file, let accountId else { return false }
+        guard let file = sent ?? file, let accountId else { return false }
         isWorking = true
         error = nil
         defer { isWorking = false }
@@ -98,14 +142,6 @@ final class ImportModel {
         let text = text.replacingOccurrences(of: "\u{2212}", with: "-")
         guard let value = BudgetModel.amount(text.filter { $0.isNumber || $0 == "." || $0 == "," }, locale: locale) else { return nil }
         return text.contains("-") ? -value : value
-    }
-
-    // ponytail: header-name match like the server's autoDetectColumnMapping; the user can't change it in the app.
-    /// Date, amount and payee columns found by header name, or nil without a date or amount column.
-    static func detectMapping(headers: [String]) -> ColumnMapping? {
-        func find(_ keys: [String]) -> String? { headers.first { header in keys.contains { header.lowercased().contains($0) } } }
-        guard let date = find(["date"]), let amount = find(["amount", "debit", "credit"]) else { return nil }
-        return ColumnMapping(date: date, amount: amount, payee: find(["payee", "description", "merchant", "name", "memo"]))
     }
 
     struct Line: Hashable {

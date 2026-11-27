@@ -68,7 +68,8 @@ struct RuleRow: View {
     }
 }
 
-/// How often this payee shows up this year, and the average amount.
+/// How often this payee shows up this year, and the average amount. On iOS it opens Activity searched by the
+/// payee. The Mac inspector sits outside the navigation stack, so a link there couldn't push.
 struct SimilarRow: View {
     let payee: String
     let stats: (count: Int, average: Double)
@@ -76,6 +77,23 @@ struct SimilarRow: View {
     let compact: Bool
 
     var body: some View {
+        #if os(iOS)
+        NavigationLink {
+            ActivityView(search: payee).measuresLayoutWidth()
+        } label: {
+            HStack {
+                text
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #else
+        text
+        #endif
+    }
+
+    private var text: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("All \(payee) transactions").fontWeight(compact ? .medium : .semibold).foregroundStyle(Theme.text)
             Text("\(stats.count) this year · avg \(stats.average.money(currency))")
@@ -186,10 +204,7 @@ struct PageChrome: ViewModifier {
     func body(content: Content) -> some View {
         if let title {
             content
-                .navigationTitle(title)
-                #if os(iOS)
-                .toolbarTitleDisplayMode(.large)
-                #endif
+                .pushedPageTitle(title)
                 .toolbar {
                     if dirty {
                         ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(saving) }

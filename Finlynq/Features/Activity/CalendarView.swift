@@ -5,6 +5,21 @@ struct CalendarView: View {
     var body: some View { ActivityView(showsCalendar: true) }
 }
 
+extension View {
+    /// Loads the shown month's budget into `store` for the calendar's loan payments, again when the month or the data
+    /// changes.
+    func loadsCalendarBudget(_ store: ActivityStore) -> some View { modifier(CalendarBudgetLoader(store: store)) }
+}
+
+private struct CalendarBudgetLoader: ViewModifier {
+    @Environment(Session.self) private var session
+    let store: ActivityStore
+
+    func body(content: Content) -> some View {
+        content.task(id: "\(BudgetModel.monthKey(store.month))|\(session.revision)") { await store.loadBudget(api: session.api) }
+    }
+}
+
 /// Activity's calendar mode (Calendar.dc.html, iPadPCalendar.dc.html): month totals, a month grid with daily spending,
 /// income and bills still due, and the selected day's transactions and bills. With room (iPad), the grid has taller
 /// cells with whole amounts and weekday names, and the month's later bills follow the day.
@@ -18,34 +33,71 @@ struct CalendarContent: View {
     private let calendar = Calendar(identifier: .gregorian)
 
     var body: some View {
-        let days = CalendarModel.days(month: store.month, rows: store.rows, bills: store.bills, rates: store.rates)
+        let days = CalendarModel.days(month: store.month, rows: store.rows, subscriptions: store.bills, budget: store.budget,
+                                      rates: store.rates)
+        let current = selected ?? days.first(where: \.isToday)?.date
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                summary(days)
-                grid(days, current: selected ?? days.first(where: \.isToday)?.date)
-                if let day = days.first(where: { $0.date == (selected ?? days.first(where: \.isToday)?.date) }) {
-                    dayList(day)
-                    if roomy { comingUp(days, after: day.date) }
+            if padWide {
+                // iPadCalendar: the grid on the left; the month's totals, the picked day and later bills on the right.
+                HStack(alignment: .top, spacing: 16) {
+                    grid(days, current: current)
+                    VStack(alignment: .leading, spacing: 12) {
+                        summary(days)
+                        if let day = days.first(where: { $0.date == current }) {
+                            dayList(day)
+                            comingUp(days, after: day.date)
+                        }
+                        footnote
+                    }
+                    .frame(width: 366)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Transfers and trades are not counted as spending or income.")
-                    let missing = ActivityModel.unconverted(store.rows, rates: store.rates)
-                    if !missing.isEmpty { Text("Some amounts in \(missing.joined(separator: ", ")) aren't included") }
+                .padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 20)
+                .frame(maxWidth: 980)
+                .frame(maxWidth: .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    summary(days)
+                    grid(days, current: current)
+                    if let day = days.first(where: { $0.date == current }) {
+                        dayList(day)
+                        // On a phone the later bills only fill an empty day, so the day isn't a dead end.
+                        if roomy || (day.bills.isEmpty && transactions(on: day).isEmpty) { comingUp(days, after: day.date) }
+                    }
+                    footnote
                 }
-                .font(.caption).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
+                .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20)
+                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 20)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
         }
         .onChange(of: store.month) { selected = nil }
     }
 
+    private var footnote: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Transfers and trades are not counted as spending or income.")
+            let missing = ActivityModel.unconverted(store.rows, rates: store.rates)
+            if !missing.isEmpty { Text("Some amounts in \(missing.joined(separator: ", ")) aren't included") }
+        }
+        .font(.caption).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
+    }
+
+    /// iPad landscape. The Mac has its own calendar layout.
+    private var padWide: Bool {
+        #if os(iOS)
+        width == .wide
+        #else
+        false
+        #endif
+    }
+
     private var roomy: Bool { width != .compact }
+}
 
-    // MARK: Pieces
+// MARK: Pieces
 
+extension CalendarContent {
     private var header: some View {
         HStack {
             monthButton("chevron.left", by: -1, label: "Previous month")
@@ -61,7 +113,7 @@ struct CalendarContent: View {
             if let next = calendar.date(byAdding: .month, value: months, to: store.month) { store.month = next }
         } label: {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                .frame(width: 40, height: 40).background(Theme.card, in: Circle())
+                .frame(width: 40, height: 40).background(padWide ? Theme.fill : Theme.card, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -70,22 +122,29 @@ struct CalendarContent: View {
     private func summary(_ days: [CalendarDay]) -> some View {
         let spent = days.reduce(0) { $0 + $1.spent }
         let income = days.reduce(0) { $0 + $1.income }
-        let due = days.filter(\.isFuture).flatMap(\.bills).reduce(0) { $0 + ($1.displayAmount ?? $1.amount) }
+        let dueBills = days.filter { $0.isFuture || $0.isToday }.flatMap(\.bills)
+        let due = dueBills.reduce(0) { $0 + $1.amount }
+        // iPad landscape: a line under each figure, as iPadCalendar draws them.
+        let paid = days.last { $0.income > 0 }?.date.formatted(.dateTime.month(.abbreviated).day())
+        let loan = dueBills.first(where: \.isLoan).map { ", incl. \($0.name.lowercased())" } ?? ""
         return HStack(alignment: .top, spacing: 8) {
-            stat("Spent", MoneyText.format(spent, currency: session.currency, cents: false), Theme.text)
-            stat("Income", MoneyText.format(income, currency: session.currency, signed: true, cents: false), Theme.positive)
-            stat("Bills still due", MoneyText.format(due, currency: session.currency, cents: false), Theme.warning)
+            let sources = store.rows.map(\.currency)
+            stat("Spent", spent.total(session.currency, over: sources), Theme.text, padWide ? "this month" : nil)
+            stat("Income", income.total(session.currency, over: sources, signed: true), Theme.positive, padWide ? paid : nil)
+            stat("Bills still due", MoneyText.format(due, currency: session.currency, cents: false), Theme.warning,
+                 padWide && !dueBills.isEmpty ? "\(dueBills.count)\(loan)" : nil)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .listCard()
         .accessibilityElement(children: .combine)
     }
 
-    private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
+    private func stat(_ label: String, _ value: String, _ color: Color, _ detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(Theme.secondary)
             Text(value).font(roomy ? .title3.weight(.bold) : .headline.weight(.bold)).monospacedDigit().foregroundStyle(color)
                 .lineLimit(1).minimumScaleFactor(0.6)
+            if let detail { Text(detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -93,6 +152,7 @@ struct CalendarContent: View {
     /// `current` is the highlighted day: the picked one, else today when it is in this month.
     private func grid(_ days: [CalendarDay], current: Date?) -> some View {
         VStack(spacing: 4) {
+            if padWide { header.padding(.bottom, 8) }
             HStack(spacing: 4) {
                 let names = roomy ? calendar.shortWeekdaySymbols : calendar.veryShortWeekdaySymbols
                 ForEach(Array(names.enumerated()), id: \.offset) { _, name in
@@ -112,7 +172,7 @@ struct CalendarContent: View {
     }
 
     private func cell(_ day: CalendarDay, selected isSelected: Bool) -> some View {
-        let bills = day.isFuture || day.isToday ? day.bills.reduce(0) { $0 + ($1.displayAmount ?? $1.amount) } : 0
+        let bills = day.bills.reduce(0) { $0 + $1.amount }
         let dueOutline = bills > 0 && !isSelected
         return Button { selected = day.date } label: {
             VStack(spacing: 1) {
@@ -123,7 +183,7 @@ struct CalendarContent: View {
                 if day.income > 0 {
                     amount("+" + cellMoney(day.income), isSelected ? .white : Theme.positive)
                 }
-                if bills > 0 { amount(cellMoney(bills, cents: true), isSelected ? .white : Theme.warning) }
+                if bills > 0 { amount(cellMoney(bills), isSelected ? .white : Theme.warning) }
             }
             .lineLimit(1).minimumScaleFactor(0.6).monospacedDigit()
             .padding(.top, 6)
@@ -147,10 +207,10 @@ struct CalendarContent: View {
 
     private var cellHeight: CGFloat { roomy ? 64 : 52 }
 
-    /// "₹8.88K" in a phone cell; "$1,450" (or a bill's "$11.29") where the cells are wider.
-    private func cellMoney(_ amount: Double, cents: Bool = false) -> String {
+    /// "₹8.88K" in a phone cell; "$1,450" where the cells are wider. Cents are left to the day's list.
+    private func cellMoney(_ amount: Double) -> String {
         guard roomy else { return amount.compactMoney(session.currency) }
-        return amount.money(session.currency, cents: cents && amount.rounded() != amount)
+        return amount.money(session.currency, cents: false)
     }
 
     @ViewBuilder
@@ -171,7 +231,7 @@ struct CalendarContent: View {
         var parts = [day.date.formatted(.dateTime.month(.wide).day())]
         if day.spent > 0 { parts.append("spent " + MoneyText.format(day.spent, currency: session.currency)) }
         if day.income > 0 { parts.append("income " + MoneyText.format(day.income, currency: session.currency)) }
-        for bill in day.bills { parts.append("bill due: \(bill.displayName) " + MoneyText.format(bill.amount, currency: bill.currency)) }
+        for bill in day.bills { parts.append("bill due: \(bill.name) " + MoneyText.format(bill.amount, currency: session.currency)) }
         if day.isToday { parts.append("today") }
         return parts.joined(separator: ", ")
     }
@@ -193,8 +253,12 @@ struct CalendarContent: View {
         HStack(spacing: 5) { swatch(); Text(title) }
     }
 
+    private func transactions(on day: CalendarDay) -> [Transaction] {
+        store.rows.filter { $0.date.prefix(10) == APIDate.string(day.date) }
+    }
+
     private func dayList(_ day: CalendarDay) -> some View {
-        let items = store.rows.filter { $0.date.prefix(10) == APIDate.string(day.date) }
+        let items = transactions(on: day)
         let distance = calendar.dateComponents([.day], from: calendar.startOfDay(for: Fixtures.today), to: day.date).day ?? 0
         return VStack(alignment: .leading, spacing: 6) {
             Text(
@@ -239,6 +303,18 @@ struct CalendarContent: View {
                         if index > 0 { Divider() }
                         NavigationLink(value: AppRoute.bills) { laterRow(item.bill, date: item.date) }.buttonStyle(.plain)
                     }
+                    if padWide {
+                        Divider()
+                        NavigationLink(value: AppRoute.bills) {
+                            HStack {
+                                Text("All bills").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                            }
+                            .padding(.vertical, 12).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .listCard()
@@ -246,21 +322,24 @@ struct CalendarContent: View {
         }
     }
 
-    private func laterRow(_ bill: Subscription, date: Date) -> some View {
-        let icon = Icons.bill(name: bill.displayName, category: bill.categoryName, isLoan: false)
-        let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    private func laterRow(_ bill: Bill, date: Date) -> some View {
+        let icon = Icons.bill(name: bill.name, category: bill.category, isLoan: bill.isLoan)
+        // iPad landscape names the day "Tomorrow" and puts the bill's own currency under the amount.
+        let dueIn = HomeModel.dueIn(date, today: Fixtures.today)
+        let day = padWide && dueIn == "tomorrow" ? "Tomorrow"
+            : date.formatted(padWide ? .dateTime.month(.abbreviated).day() : .dateTime.weekday(.abbreviated).month(.abbreviated).day())
         return HStack(spacing: 12) {
             IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.15))
             VStack(alignment: .leading, spacing: 2) {
-                Text(bill.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text([day, bill.accountName].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
+                Text(bill.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text([day, bill.account].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
-                Text(MoneyText.format(bill.amount, currency: bill.currency)).font(.subheadline.weight(.semibold))
+                Text(MoneyText.format(bill.amount, currency: session.currency)).font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.text)
-                Text(HomeModel.dueIn(date, today: Fixtures.today)).font(.footnote).foregroundStyle(Theme.secondary)
+                if let second = padWide ? native(bill) : dueIn { Text(second).font(.footnote).foregroundStyle(Theme.secondary) }
             }
             .monospacedDigit().fixedSize()
         }
@@ -269,18 +348,25 @@ struct CalendarContent: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func billRow(_ bill: Subscription) -> some View {
+    /// A subscription's amount in the currency it is charged in, when that isn't the display currency.
+    private func native(_ bill: Bill) -> String? {
+        guard bill.id.hasPrefix("s"), let id = Int(bill.id.dropFirst().prefix { $0.isNumber }),
+              let subscription = store.bills.first(where: { $0.id == id }), subscription.currency != session.currency else { return nil }
+        return subscription.amount.money(subscription.currency)
+    }
+
+    private func billRow(_ bill: Bill) -> some View {
         HStack(spacing: 12) {
-            IconTile(symbol: Icons.bill(name: bill.displayName, category: bill.categoryName, isLoan: false).symbol,
+            IconTile(symbol: Icons.bill(name: bill.name, category: bill.category, isLoan: bill.isLoan).symbol,
                      tint: Theme.warning, background: Theme.warningTint)
             VStack(alignment: .leading, spacing: 2) {
-                Text(bill.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(["Bill", bill.accountName].compactMap { $0 }.joined(separator: " · "))
+                Text(bill.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text([bill.isLoan ? "Loan payment" : "Bill", bill.account].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 1) {
-                Text(MoneyText.format(bill.amount, currency: bill.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text(MoneyText.format(bill.amount, currency: session.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(Theme.text)
                 Text("Upcoming").font(.caption.weight(.semibold)).foregroundStyle(Theme.warning)
             }

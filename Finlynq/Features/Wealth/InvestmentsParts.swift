@@ -422,8 +422,10 @@ struct HoldingsList: View {
     static func subtitle(_ holding: PortfolioOverview.Holding) -> String {
         if let description = holding.description, !description.isEmpty, description != holding.symbol { return description }
         if holding.name != holding.symbol { return holding.name }
-        let types = ["etf": "ETF", "stock": "Stock", "crypto": "Crypto", "cash": "Cash", "metal": "Metal"]
-        return types[holding.assetType] ?? holding.assetType
+        // With no fund name, "Stock" under an ETF's ticker says nothing true, so only kinds that differ from a
+        // listed security get a label.
+        let types = ["crypto": "Crypto", "cash": "Cash", "metal": "Metal"]
+        return types[holding.assetType] ?? ""
     }
 }
 
@@ -474,8 +476,9 @@ struct InvestmentKPIs: View {
                     .minimumScaleFactor(0.6)
                 detail().font(.body.weight(.semibold)).monospacedDigit().lineLimit(1)
             }
+            // Inside the card, so every tile's background is as tall as the tallest (Total return's chips wrap).
+            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .frame(maxHeight: .infinity)
     }
 }
 #endif

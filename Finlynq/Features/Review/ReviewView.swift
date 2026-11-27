@@ -18,8 +18,8 @@ struct ReviewView: View {
 private struct ReviewQueueView: View {
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
-    @Environment(\.dismiss) private var dismiss
     @State private var model = ReviewModel()
+    @Environment(\.dismiss) private var dismiss
     @State private var picking = false
     /// Approve was tapped on a row with no category: approve once one is picked.
     @State private var approveAfterPick = false
@@ -30,13 +30,11 @@ private struct ReviewQueueView: View {
     var body: some View {
         content
             .background(Theme.page)
-            .navigationTitle("Review")
-            .toolbarTitleDisplayMode(.large)
-            .modifier(Subtitle(text: width != .compact ? importLabel : nil))
+            .pushedPageTitle("Review", subtitle: importLabel)
+            .modifier(Subtitle(text: width == .medium ? importLabel : nil))
             .toolbar {
-                if width == .wide {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
-                }
+                // iPadReview.dc.html ends the review with Done.
+                if width == .wide { ToolbarItem(placement: .primaryAction) { Button("Done") { dismiss() } } }
             }
             .task { if !model.loaded { await model.load(session) } }
             .sheet(isPresented: $picking, onDismiss: { approveAfterPick = false }, content: {
@@ -138,12 +136,27 @@ private struct ReviewQueueView: View {
                 ReviewActionButton(title: "Approve", filled: true) { approve() }
                     .frame(width: unit * 1.6)
                     .disabled(model.queue.needsChoice)
-                    .opacity(model.queue.needsChoice ? 0.45 : 1)
-                    .accessibilityHint(model.queue.needsChoice ? "Pick Link or Keep separate first" : "")
+                    .accessibilityHint(model.queue.needsChoice ? Self.needsChoiceNote : "")
             }
         }
         .frame(height: 52)
         .disabled(model.isWorking || model.queue.isDone)
+    }
+
+    private static let needsChoiceNote = "Choose Link or Keep separate first, then approve."
+
+    /// Why Approve is off while a possible match is open, under the buttons where it is on screen.
+    @ViewBuilder
+    private var needsChoiceLine: some View {
+        if model.queue.needsChoice {
+            Label {
+                Text("Choose \(Text("Link").bold()) or \(Text("Keep separate").bold()) first, then approve.")
+            } icon: {
+                Image(systemName: "info.circle").foregroundStyle(Theme.accent)
+            }
+            .font(.footnote).foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder
@@ -187,7 +200,9 @@ private struct ReviewQueueView: View {
                 pendingBanners
                 let position = Text("\(model.queue.position) of \(model.queue.rows.count)")
                     .foregroundStyle(Theme.text).fontWeight(.semibold)
-                progress(label: position + Text(importLabel.map { " · \($0)" } ?? ""), trailing: "\(model.queue.suggestedCount) suggested")
+                // The bar fills to the row on screen, as "1 of 9" above it counts, so it isn't empty on the first row.
+                progress(label: position + Text(importLabel.map { " · \($0)" } ?? ""), trailing: "\(model.queue.suggestedCount) suggested",
+                         filled: model.queue.position)
                     .padding(.horizontal, 2)
                 if let row = model.queue.current { ReviewStack { card(row, wide: false) } }
                 if model.queue.suggestedCount > 0 {
@@ -199,10 +214,11 @@ private struct ReviewQueueView: View {
             .padding(.horizontal, 20)
             .padding(.top, 4)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             VStack(spacing: 8) {
                 errorLine
                 actions
+                needsChoiceLine
             }
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
             .background(Theme.page.opacity(0.94))
@@ -210,7 +226,7 @@ private struct ReviewQueueView: View {
         }
     }
 
-    private func progress(label: Text, trailing: String) -> some View {
+    private func progress(label: Text, trailing: String, filled: Int? = nil) -> some View {
         VStack(spacing: 8) {
             HStack {
                 label
@@ -218,7 +234,7 @@ private struct ReviewQueueView: View {
                 Text(trailing)
             }
             .font(.footnote).foregroundStyle(Theme.secondary)
-            ProgressLine(value: Double(model.queue.doneCount) / Double(max(model.queue.rows.count, 1)))
+            ProgressLine(value: Double(filled ?? model.queue.doneCount) / Double(max(model.queue.rows.count, 1)))
                 .accessibilityLabel("\(model.queue.doneCount) of \(model.queue.rows.count) done")
         }
     }
@@ -309,6 +325,7 @@ extension ReviewQueueView {
             ReviewStack { card(row, wide: true) }
             errorLine
             actions
+            needsChoiceLine
             if let next = model.queue.next { nextUp(next) }
         } else {
             ContentUnavailableView("All caught up", systemImage: "checkmark.circle", description: Text("Every row is done."))
@@ -367,7 +384,7 @@ extension ReviewQueueView {
 }
 
 /// The navigation subtitle where the system has one (iPadOS 26).
-private struct Subtitle: ViewModifier {
+struct Subtitle: ViewModifier {
     let text: String?
 
     func body(content: Content) -> some View {
@@ -382,17 +399,22 @@ private struct ReviewActionButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(filled ? .white : Theme.text)
-                .frame(maxWidth: .infinity).frame(height: 52)
-                .background(filled ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        if filled {
+            Button(action: action) { Text(title).font(.system(size: 16, weight: .semibold)) }
+                .buttonStyle(PrimaryButtonStyle())
+        } else {
+            Button(action: action) {
+                Text(title).font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 }
 
-/// "6 rows from chequing-nov.csv aren't in your bank ledger yet" with Send, and the server's reasons for rows a
+/// "6 more rows, from chequing-nov.csv" with "Add 6 to Review" (iPadReview.dc.html), and the server's reasons for rows a
 /// previous send left behind.
 private struct PendingImportBanner: View {
     let item: PendingImport
@@ -402,14 +424,20 @@ private struct PendingImportBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                IconTile(symbol: "tray.and.arrow.down", size: 34)
-                Text(item.banner)
-                    .font(.subheadline).foregroundStyle(Theme.text).frame(maxWidth: .infinity, alignment: .leading)
-                Button("Send", action: onSend)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 32)
-                    .background(Theme.accent, in: Capsule())
+                IconTile(symbol: "doc.text", size: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(item.rows) more \(item.rows == 1 ? "row" : "rows")").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.text)
+                    Text("From \(item.file ?? "an import")").font(.footnote).foregroundStyle(Theme.secondary)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Add \(item.rows) to Review", action: onSend)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(1)
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(Theme.accentTint, in: Capsule())
                     .buttonStyle(.plain)
+                    .fixedSize()
                     .disabled(isWorking)
                     .accessibilityHint("Adds the rows to your bank ledger so you can review them")
             }

@@ -8,6 +8,20 @@ struct BudgetModelTests {
         calendar.date(from: DateComponents(year: year, month: month, day: day))!
     }
 
+    @Test func leftToPlanShowsTheBudgetsWhenNoIncomeIsPlanned() throws {
+        func summary(income: Double) throws -> BudgetMonth.Summary {
+            let json = """
+            {"plannedIncome":\(income),"receivedIncome":460000,"plannedSpending":88900,"spent":0,"plannedDebt":33021,\
+            "paidDebt":0,"leftToPlan":\(income - 121_921),"netCashFlow":0}
+            """
+            return try JSONDecoder().decode(BudgetMonth.Summary.self, from: Data(json.utf8))
+        }
+        let none = BudgetModel.leftToPlan(try summary(income: 0))
+        #expect(none.label == "Budgeted" && none.amount == 121_921)
+        let short = BudgetModel.leftToPlan(try summary(income: 100_000))
+        #expect(short.label == "Left to plan" && short.amount == -21_921)
+    }
+
     @Test func leftPerDayNov9() {
         let perDay = BudgetModel.leftPerDay(left: 1282, today: day(2026, 11, 9), month: day(2026, 11, 1))
         #expect(BudgetModel.daysRemaining(today: day(2026, 11, 9), month: day(2026, 11, 1)) == 22)

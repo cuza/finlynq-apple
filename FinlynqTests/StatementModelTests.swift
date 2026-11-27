@@ -64,6 +64,23 @@ struct StatementModelTests {
         #expect(StatementModel.usualLabel(0.18) == "18% over usual")
     }
 
+    @Test func usualIsSixWholeMonthsBeforeScaledToThePartMonth() throws {
+        // April and November itself are outside the six months before November; the empty August is left out.
+        let periods: [String: Double] = [
+            "2026-04": 9_000, "2026-05": 300, "2026-06": 300, "2026-08": 0, "2026-09": 300, "2026-10": 300, "2026-11": 99
+        ]
+        let share = StatementModel.monthShare(from: day(2026, 11, 1), through: day(2026, 11, 9))
+        #expect(abs(share - 0.3) < 0.0001)
+        let usual = try #require(StatementModel.usual(99, periods: periods, month: "2026-11", share: share))
+        #expect(usual.month == 300)
+        #expect(abs(usual.soFar - 90) < 0.0001)
+        #expect(usual.change == 0.1)
+        // A past month is compared whole, and a month not yet started has nothing to compare with.
+        #expect(StatementModel.monthShare(from: day(2026, 10, 1), through: day(2026, 11, 9)) == 1)
+        #expect(StatementModel.monthShare(from: day(2026, 12, 1), through: day(2026, 11, 9)) == 0)
+        #expect(StatementModel.usual(5, periods: ["2026-11": 5], month: "2026-11", share: 1) == nil)
+    }
+
     @Test func csvSignsExpensesAndGuardsFormulas() throws {
         let trends = try trends()
         let months = ["2026-10", "2026-11"]
@@ -78,64 +95,5 @@ struct StatementModelTests {
         #expect(lines[2] == "Expense,Housing,Rent,-50.00,-50.00,-100.00")
         #expect(CSV.text("=SUM(A1)") == "'=SUM(A1)")
         #expect(CSV.text("Food, drink") == "\"Food, drink\"")
-    }
-
-    @Test func compareRowsSetAMonthAgainstTheRange() throws {
-        let data = try trends()
-        let months = ["2026-09", "2026-10", "2026-11"]
-        let columns = StatementModel.columns(months, quarterly: false, today: day(2026, 11, 9))
-        let october = try #require(StatementModel.defaultColumn(columns))
-        #expect(october.months == ["2026-10"])
-        let rows = StatementModel.compareRows(income: StatementModel.rows(from: data.income, months: months),
-                                              expenses: StatementModel.rows(from: data.expenses, months: months), column: october)
-        #expect(rows.map(\.name) == ["Income", "Salary", "Expenses", "Housing", "Rent", "Food", "Groceries", "Dining"])
-        #expect(rows.map(\.kind) == [.section, .line, .section, .group, .line, .group, .line, .line])
-        #expect(rows[0].value == 100 && rows[0].total == 200)
-        #expect(rows[2].value == -100 && rows[2].total == -190)
-        #expect(rows[5].value == -50 && rows[5].total == -90)
-    }
-
-    @Test func defaultColumnFallsBackToThePartialOne() {
-        let only = StatementModel.columns(["2026-11"], quarterly: false, today: day(2026, 11, 9))
-        #expect(StatementModel.defaultColumn(only)?.months == ["2026-11"])
-        #expect(StatementModel.defaultColumn([]) == nil)
-    }
-
-    @Test @MainActor func compareRowsHandleAnEmptyColumnARefundAndQuarters() throws {
-        let json = """
-        {"displayCurrency":"USD","timeseries":[],"income":[
-          {"name":"Salary","group":"Income","categoryId":1,"total":300,"count":3,"periods":{"2026-07":100,"2026-08":100,"2026-10":100}},
-          {"name":"Refunds","group":"Income","categoryId":9,"total":-20,"count":1,"periods":{"2026-08":-20}}],
-         "expenses":[
-          {"name":"Rent","group":"Housing","categoryId":2,"total":150,"count":3,"periods":{"2026-07":50,"2026-08":50,"2026-10":50}}]}
-        """
-        let data = try JSONDecoder().decode(Trends.self, from: Data(json.utf8))
-        let months = ["2026-07", "2026-08", "2026-09", "2026-10"]
-        let income = StatementModel.rows(from: data.income, months: months)
-        let expenses = StatementModel.rows(from: data.expenses, months: months)
-        let monthly = StatementModel.columns(months, quarterly: false, today: day(2026, 11, 9))
-
-        let september = try #require(monthly.first { $0.months == ["2026-09"] })
-        let empty = StatementModel.compareRows(income: income, expenses: expenses, column: september)
-        #expect(empty.allSatisfy { StatementModel.compareTone($0.value) == .zero })
-        #expect(StatementModel.compareText(empty[0].value, currency: "USD") == "0")
-
-        let august = try #require(monthly.first { $0.months == ["2026-08"] })
-        let refund = try #require(StatementModel.compareRows(income: income, expenses: expenses, column: august)
-            .first { $0.name == "Refunds" })
-        #expect(refund.value == -20 && StatementModel.compareTone(refund.value) == .moneyOut)
-        #expect(StatementModel.compareText(refund.value, currency: "USD").hasPrefix("\u{2212}"))
-        #expect(StatementModel.compareTone(100) == .moneyIn && StatementModel.compareText(100, currency: "USD").hasPrefix("+"))
-
-        let quarters = StatementModel.columns(months, quarterly: true, today: day(2026, 11, 9))
-        let third = try #require(quarters.first { $0.label == "Q3" })
-        let rows = StatementModel.compareRows(income: income, expenses: expenses, column: third)
-        #expect(rows[0].name == "Income" && rows[0].value == 180, "Q3 sums July to September, refund included")
-        #expect(rows.first { $0.name == "Expenses" }?.value == -100)
-    }
-
-    @Test func totalHeaderNamesTheYearOrTheRange() {
-        #expect(StatementModel.totalTitle(custom: false, start: day(2026, 1, 1)) == "2026 total")
-        #expect(StatementModel.totalTitle(custom: true, start: day(2025, 6, 1)) == "Total")
     }
 }

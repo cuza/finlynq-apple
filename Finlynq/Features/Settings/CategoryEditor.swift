@@ -163,7 +163,7 @@ struct CategoriesListView: View {
                 Button("Add category", systemImage: "plus") {
                     editing = CategoryDraft(groups: CategoryDraft.groups(session.categories))
                 }
-                .macTitleAndIcon()
+                .pageActionLabel()
                 .disabled(session.isDemo)
             }
         }

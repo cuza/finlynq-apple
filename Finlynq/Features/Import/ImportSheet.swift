@@ -2,101 +2,152 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Import a bank statement (Import.dc.html): pick the account and a CSV, OFX or QFX file, check the preview, then
-/// upload. The server books what the account's rules match; the rest waits in Review.
+/// upload. The server books what the account's rules match; the rest waits in Review. A phone-width sheet scrolls
+/// as one column; a wider one pins the button (iPadPImport) and, from `.wide`, puts the preview beside the form
+/// (iPadImport). "Change mapping" pushes the column editor inside the sheet (ImportMapping). The Mac draws its
+/// own form (MacImport, `macForm`).
 struct ImportSheet: View {
     /// A file dropped on the window, opened as soon as the sheet appears.
     var droppedURL: URL?
     /// A file to open as soon as the sheet appears (debug screenshots).
     var sample: UploadFile?
-    @Environment(Session.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    @State private var model = ImportModel()
-    @State private var choosing = false
-    @State private var showAll = false
-    @State private var email: String?
-    @State private var copied = false
-    /// The sheet's width, nil until measured. A phone-width sheet shows the preview's dates in a column; a wider one
-    /// (iPadPImport) puts each date under its payee.
+    /// Opens the column editor at once (debug screenshots).
+    var startEditing = false
+    @Environment(Session.self) var session
+    @Environment(\.dismiss) var dismiss
+    @State var model = ImportModel()
+    @State var choosing = false
+    @State var showAll = false
+    @State var email: String?
+    @State var copied = false
+    @State private var editing = false
+    /// The sheet's width, nil until measured.
     @State private var width: CGFloat?
     @Environment(\.shellSizeClass) private var sizeClass
-    private var datesBelow: Bool {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var layout: LayoutWidth {
         #if os(iOS)
-        LayoutWidth(measured: width, typeSize: .large, sizeClass: sizeClass) != .compact
+        LayoutWidth(measured: width, typeSize: typeSize, sizeClass: sizeClass)
         #else
-        false
+        .wide
         #endif
     }
 
     static let types: [UTType] = [.commaSeparatedText] + ["ofx", "qfx"].compactMap { UTType(filenameExtension: $0) }
 
-    private var accounts: [Account] { session.accounts.filter { !$0.archived } }
-    private var account: Account? { accounts.first { $0.id == model.accountId } }
+    var accounts: [Account] { session.accounts.filter { !$0.archived } }
+    var account: Account? { accounts.first { $0.id == model.accountId } }
+    var accountName: String? { account?.name ?? account?.alias }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    sourceCard
-                    Text("Works with CSV, OFX and QFX files from your bank.")
-                        .font(.caption).foregroundStyle(Theme.secondary).padding(.horizontal, 4).padding(.top, -4)
-                    if !model.columns.isEmpty { columnsCard }
-                    if let summary = model.summary { previewCard(summary) }
-                    if let message = model.error {
-                        Text(message).font(.footnote).foregroundStyle(Theme.negative).padding(.horizontal, 4)
-                            .accessibilityIdentifier("importError")
-                    }
-                    primaryButton
-                    Text(footnote).font(.caption).foregroundStyle(Theme.secondary)
-                        .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, -4)
-                    if let email { emailCard(email) }
+        content
+            .background(Theme.page)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            #if os(iOS)
+            // The form sheet clipped the footnote and the email card; a page-height sheet shows the whole form.
+            .presentationSizing(CappedPageSizing())
+            #endif
+            .fileImporter(isPresented: $choosing, allowedContentTypes: Self.types) { result in
+                switch result {
+                case .success(let url): Task { await model.pick(url: url, api: session.api, accountName: accountName) }
+                case .failure(let error): model.error = error.localizedDescription
                 }
-                .padding(.horizontal, 20).padding(.bottom, 28).padding(.top, 2)
             }
-        }
-        .background(Theme.page)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first else { return false }
+                Task { await model.pick(url: url, api: session.api, accountName: accountName) }
+                return true
+            }
+            .onChange(of: accounts.map(\.id), initial: true) {
+                // Accounts can arrive after the sheet opens, right after launch.
+                if model.accountId == nil { model.accountId = accounts.first { !$0.isInvestment }?.id ?? accounts.first?.id }
+            }
+            .onChange(of: model.accountId) { old, _ in
+                // A CSV without an Account column was previewed for the old account, and the new one may have saved
+                // columns; read the file again.
+                if old != nil, let file = model.file {
+                    Task { await model.pick(file, api: session.api, accountName: accountName) }
+                }
+            }
+            .task {
+                if let sample { await model.pick(sample, api: session.api, accountName: accountName) }
+                if let droppedURL { await model.pick(url: droppedURL, api: session.api, accountName: accountName) }
+                editing = startEditing && model.mapping != nil
+                email = try? await session.api.importEmailAddress()
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         #if os(macOS)
-        .frame(width: 440, height: 720)
-        #endif
-        .fileImporter(isPresented: $choosing, allowedContentTypes: Self.types) { result in
-            switch result {
-            case .success(let url): Task { await model.pick(url: url, api: session.api, accountName: account?.name ?? account?.alias) }
-            case .failure(let error): model.error = error.localizedDescription
+        macForm
+        #else
+        if editing, let mapping = model.mapping {
+            ImportMappingView(model: model, mapping: mapping, accountName: account?.displayName ?? "this account",
+                              currency: account?.currency, layout: layout) { columns, remember in
+                withAnimation { editing = false }
+                guard let columns else { return }
+                Task { await model.apply(columns, remember: remember, api: session.api, accountName: accountName) }
             }
+            .transition(.move(edge: .trailing))
+        } else {
+            form.transition(.move(edge: .leading))
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first else { return false }
-            Task { await model.pick(url: url, api: session.api, accountName: account?.name ?? account?.alias) }
-            return true
-        }
-        .onChange(of: accounts.map(\.id), initial: true) {
-            // Accounts can arrive after the sheet opens, right after launch.
-            if model.accountId == nil { model.accountId = accounts.first { !$0.isInvestment }?.id ?? accounts.first?.id }
-        }
-        .task {
-            if let sample { await model.pick(sample, api: session.api, accountName: account?.name ?? account?.alias) }
-            if let droppedURL { await model.pick(url: droppedURL, api: session.api, accountName: account?.name ?? account?.alias) }
-            email = try? await session.api.importEmailAddress()
+        #endif
+    }
+
+    private var form: some View {
+        VStack(spacing: 0) {
+            ImportHeader(title: "Import statement") {
+                Button("Cancel") { dismiss() }.font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+            }
+            ScrollView {
+                if layout == .wide {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 10) { formCards }.frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 10) { previewAndError }.frame(maxWidth: .infinity)
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 2)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        formCards
+                        previewAndError
+                        if layout == .compact { footer }
+                        if let email, layout == .compact { emailCard(email) }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 28).padding(.top, 2)
+                }
+            }
+            if layout != .compact {
+                VStack(spacing: 10) { footer }
+                    .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 16)
+                    .overlay(alignment: .top) { divider.padding(.horizontal, 20) }
+            }
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 10) {
-            #if os(iOS)
-            Capsule().fill(Theme.hairline).frame(width: 40, height: 5).accessibilityHidden(true)
-            #endif
-            ZStack {
-                Text("Import statement").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                HStack {
-                    Button("Cancel") { dismiss() }.font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.accent)
-                        .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                    Spacer()
-                }
-            }
-            .frame(height: 32)
+    /// Account, file, the columns and, beside a wide preview, the email card.
+    @ViewBuilder private var formCards: some View {
+        sourceCard
+        Text("Works with CSV, OFX and QFX files from your bank.")
+            .font(.caption).foregroundStyle(Theme.secondary).padding(.horizontal, 4).padding(.top, -4)
+        if let mapping = model.mapping { columnsCard(mapping) }
+        if let email, layout == .wide { emailCard(email) }
+    }
+
+    @ViewBuilder private var previewAndError: some View {
+        if let summary = model.summary { previewCard(summary) }
+        if let message = model.error {
+            Text(message).font(.footnote).foregroundStyle(Theme.negative).padding(.horizontal, 4)
+                .accessibilityIdentifier("importError")
         }
-        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 10)
+        if let email, layout == .medium { emailCard(email) }
+    }
+
+    @ViewBuilder private var footer: some View {
+        primaryButton
+        Text(footnote).font(.caption).foregroundStyle(Theme.secondary)
+            .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, -4)
     }
 
     // MARK: Sections
@@ -120,12 +171,6 @@ struct ImportSheet: View {
                 .frame(minHeight: 52).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain)
-            .onChange(of: model.accountId) { old, _ in
-                // A CSV without an Account column was previewed for the old account; preview it again.
-                if old != nil, let file = model.file {
-                    Task { await model.pick(file, api: session.api, accountName: account?.name ?? account?.alias) }
-                }
-            }
             divider
             fileRow
             divider
@@ -133,7 +178,7 @@ struct ImportSheet: View {
                 (Text("Ending balance ") + Text("(optional)").font(.footnote)).font(.subheadline).foregroundStyle(Theme.secondary)
                     .lineLimit(1).fixedSize()
                 Spacer()
-                TextField(0.0.money(account?.currency), text: $model.endingBalance)
+                TextField("Optional", text: $model.endingBalance)
                     .multilineTextAlignment(.trailing).font(.subheadline.weight(.semibold)).frame(width: 120)
                     .textFieldStyle(.plain)
                     #if os(iOS)
@@ -147,7 +192,7 @@ struct ImportSheet: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private var divider: some View { Rectangle().fill(Theme.fill).frame(height: 1) }
+    var divider: some View { Rectangle().fill(Theme.fill).frame(height: 1) }
 
     private var fileRow: some View {
         HStack(spacing: 12) {
@@ -159,9 +204,6 @@ struct ImportSheet: View {
                     Text(fileDetail).font(.footnote).foregroundStyle(Theme.secondary)
                 } else {
                     Text("No file yet").fontWeight(.semibold).foregroundStyle(Theme.text)
-                    #if os(macOS)
-                    Text("Choose one or drop it here").font(.footnote).foregroundStyle(Theme.secondary)
-                    #endif
                 }
             }
             Spacer()
@@ -177,54 +219,108 @@ struct ImportSheet: View {
     }
 
     /// "46 rows · Oct 10 to Nov 8".
-    private var fileDetail: String {
+    var fileDetail: String {
         guard let summary = model.summary else { return model.isWorking ? "Reading…" : "" }
         var parts = ["\(summary.total) row\(summary.total == 1 ? "" : "s")"]
         if let first = summary.firstDate, let last = summary.lastDate { parts.append("\(reviewDay(first)) to \(reviewDay(last))") }
         return parts.joined(separator: " · ")
     }
 
-    private var columnsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Columns").font(.system(size: 15, weight: .bold)).frame(height: 32)
-            ReviewFlow(spacing: 6) {
-                ForEach(model.columns, id: \.self) { name in
-                    Text(name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Theme.page, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                Text("Detected from the file").font(.footnote).foregroundStyle(Theme.secondary).padding(.vertical, 5)
+    // MARK: Import
+
+    private var primaryButton: some View {
+        Button(action: importOrClose) {
+            Group {
+                if model.isWorking && model.summary != nil { ProgressView().tint(.white) } else { Text(primaryTitle) }
             }
+            .font(.system(size: 17, weight: .semibold))
+        }
+        .buttonStyle(PrimaryButtonStyle(height: 54, busy: model.isWorking && model.summary != nil))
+        .disabled(!canImport)
+        .keyboardShortcut(.defaultAction)
+        .accessibilityIdentifier("importButton")
+    }
+
+    var canImport: Bool { model.result != nil || (model.summary != nil && model.accountId != nil && !model.isWorking) }
+
+    /// Uploads the statement, or closes the sheet once it is in.
+    func importOrClose() {
+        if model.result != nil { dismiss(); return }
+        Task {
+            if await model.upload(api: session.api) { await session.didSave() }
+        }
+    }
+
+    var primaryTitle: String {
+        if model.result != nil { return "Done" }
+        guard let summary = model.summary else { return "Import" }
+        return "Import \(summary.importable) transaction\(summary.importable == 1 ? "" : "s")"
+    }
+
+    var footnote: String {
+        guard let result = model.result else { return "Rules categorize what they can. The rest goes to Review." }
+        let added = result.counts?.new ?? model.summary?.importable ?? 0
+        let skipped = result.counts?.skippedDuplicate ?? 0
+        return "Imported \(added). " + (skipped > 0 ? "\(skipped) already in Finlynq were skipped. " : "") + "Check Review for the rest."
+    }
+}
+
+// MARK: Cards
+
+extension ImportSheet {
+    /// The columns read and a way to change them when detection got them wrong.
+    private func columnsCard(_ mapping: ImportColumns) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Columns").font(.system(size: 15, weight: .bold))
+                Spacer()
+                Button("Change mapping") { withAnimation { editing = true } }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
+                    .accessibilityIdentifier("importChangeMapping")
+            }
+            .frame(height: 32)
+            if !model.columns.isEmpty {
+                ReviewFlow(spacing: 6) {
+                    ForEach(model.columns, id: \.self) { name in
+                        Text(name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Theme.page, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
+            Text(columnsStatus(mapping)).font(.footnote).foregroundStyle(Theme.secondary)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
+    /// "Detected from the file, saved for Chequing" or "Changed for this file".
+    func columnsStatus(_ mapping: ImportColumns) -> String {
+        guard mapping.isReady else { return "Pick the date and amount columns to read this file." }
+        let source = mapping == model.detected ? "Detected from the file" : "Changed for this file"
+        return model.isSaved ? source + ", saved for \(account?.displayName ?? "this account")" : source
+    }
+
     private func previewCard(_ summary: ImportModel.Summary) -> some View {
-        // Collapsed: the two newest new rows and the newest duplicate, so both kinds show.
-        let fresh = summary.lines.filter { !$0.isDuplicate }.prefix(summary.duplicates > 0 ? 2 : 3)
+        // Collapsed: the newest new rows and the newest duplicate, so both kinds show. A wider sheet has room for 5.
+        let size = layout == .compact ? 3 : 5
+        let fresh = summary.lines.filter { !$0.isDuplicate }.prefix(summary.duplicates > 0 ? size - 1 : size)
         let sample = (Array(fresh) + summary.lines.filter(\.isDuplicate).prefix(1)).sorted { $0.date > $1.date }
         let lines = showAll ? summary.lines : sample
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Preview").font(.system(size: 15, weight: .bold)).padding(.top, 12).padding(.bottom, 4)
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                HStack(spacing: 12) {
-                    if !datesBelow {
-                        Text(reviewDay(line.date)).font(.footnote).foregroundStyle(Theme.secondary).frame(width: 44, alignment: .leading)
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(line.payee).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        let note = [datesBelow ? reviewDay(line.date) : nil, line.isDuplicate ? "Already in Finlynq" : nil]
-                            .compactMap { $0 }
-                        if !note.isEmpty { Text(note.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.secondary) }
-                    }
-                    Spacer()
-                    Text(reviewMoney(line.amount, account?.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .fixedSize()
+            HStack(alignment: .firstTextBaseline) {
+                Text("Preview").font(.system(size: 15, weight: .bold))
+                Spacer()
+                if layout != .compact, !showAll, summary.total > lines.count {
+                    Text("First \(lines.count) of \(summary.total) rows").font(.footnote).foregroundStyle(Theme.secondary)
                 }
-                .foregroundStyle(line.isDuplicate ? Theme.secondary : Theme.text)
-                .padding(.vertical, 9)
-                .overlay(alignment: .bottom) { divider }
+            }
+            .padding(.top, 12).padding(.bottom, 4)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                ImportLineRow(date: line.date, payee: line.payee, amount: line.amount, currency: account?.currency,
+                              note: line.isDuplicate ? "Already in Finlynq" : nil)
+                    .foregroundStyle(line.isDuplicate ? Theme.secondary : Theme.text)
+                    .overlay(alignment: .bottom) { divider }
             }
             if summary.duplicates > 0 {
                 HStack(spacing: 10) {
@@ -236,7 +332,7 @@ struct ImportSheet: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
                 }
                 .padding(.vertical, 12)
-            } else if summary.lines.count > 3 {
+            } else if summary.lines.count > size {
                 Button(showAll ? "Show fewer" : "Show all \(summary.lines.count)") { showAll.toggle() }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
                     .padding(.vertical, 12)
@@ -244,41 +340,6 @@ struct ImportSheet: View {
         }
         .padding(.horizontal, 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    // MARK: Import
-
-    private var primaryButton: some View {
-        Button {
-            if model.result != nil { dismiss(); return }
-            Task {
-                if await model.upload(api: session.api) { await session.didSave() }
-            }
-        } label: {
-            Group {
-                if model.isWorking && model.summary != nil { ProgressView().tint(.white) } else { Text(primaryTitle) }
-            }
-            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-            .frame(maxWidth: .infinity).frame(height: 54)
-            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(model.result == nil && (model.summary == nil || model.accountId == nil || model.isWorking))
-        .opacity(model.result == nil && model.summary == nil ? 0.45 : 1)
-        .accessibilityIdentifier("importButton")
-    }
-
-    private var primaryTitle: String {
-        if model.result != nil { return "Done" }
-        guard let summary = model.summary else { return "Import" }
-        return "Import \(summary.importable) transaction\(summary.importable == 1 ? "" : "s")"
-    }
-
-    private var footnote: String {
-        guard let result = model.result else { return "Rules categorize what they can. The rest goes to Review." }
-        let added = result.counts?.new ?? model.summary?.importable ?? 0
-        let skipped = result.counts?.skippedDuplicate ?? 0
-        return "Imported \(added). " + (skipped > 0 ? "\(skipped) already in Finlynq were skipped. " : "") + "Check Review for the rest."
     }
 
     private func emailCard(_ address: String) -> some View {
@@ -289,50 +350,24 @@ struct ImportSheet: View {
                 Text(address).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            Button(copied ? "Copied" : "Copy") {
-                #if os(iOS)
-                UIPasteboard.general.string = address
-                #else
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(address, forType: .string)
-                #endif
-                copied = true
-            }
-            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
-            .padding(.horizontal, 12).frame(height: 32)
-            .background(Theme.accentTint, in: Capsule())
-            .buttonStyle(.plain)
-            .accessibilityLabel("Copy import email address")
+            Button(copied ? "Copied" : "Copy") { copy(address) }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.accent)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(Theme.accentTint, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Copy import email address")
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
-}
 
-extension View {
-    /// Mac: dropping a statement file on the screen opens the import sheet with it.
-    func importsDroppedStatements() -> some View { modifier(StatementDrop()) }
-}
-
-private struct StatementDrop: ViewModifier {
-    @State private var dropped: DroppedFile?
-
-    private struct DroppedFile: Identifiable {
-        let url: URL
-        var id: URL { url }
-    }
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .dropDestination(for: URL.self) { urls, _ in
-                guard let url = urls.first else { return false }
-                dropped = DroppedFile(url: url)
-                return true
-            }
-            .sheet(item: $dropped) { ImportSheet(droppedURL: $0.url) }
+    func copy(_ address: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = address
         #else
-        content
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(address, forType: .string)
         #endif
+        copied = true
     }
 }

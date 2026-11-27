@@ -14,6 +14,8 @@ struct InvestmentsView: View {
     @State private var data: InvestData?
     @State private var error: String?
     @State private var period = "1y"
+    /// The Mac toolbar's holdings search.
+    @State private var search = ""
     @State private var groupByAccount = false
     @State private var selected: String?
     /// The new symbol after the inspector's edit renamed the selected holding, until the reload picks it up.
@@ -64,7 +66,11 @@ struct InvestmentsView: View {
         .background(Theme.page)
         .navigationTitle("Investments")
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
+        #else
+        // The period, Group by Account, Record, New Transaction and the search fill the toolbar's share left of the
+        // inspector at 1440pt; the sidebar row names the page.
+        .toolbar(removing: layout == .mac ? .title : nil)
         #endif
         .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         .toolbar { toolbar }
@@ -82,22 +88,31 @@ struct InvestmentsView: View {
         #if os(macOS)
         // No Record or period controls until an account is flagged as an investment account.
         if data?.overview != nil {
-            // The iPad and iPhone layouts of a narrower window have the period and grouping in their content.
+            // MacInvestments.dc.html: period, Group by Account, Record and the holdings search, left of the inspector
+            // (`.automatic`). The iPad and iPhone layouts of a narrower window have the period and grouping in their
+            // content.
             if layout == .mac {
-                ToolbarItem(placement: .primaryAction) { PeriodPicker(period: $period, options: PeriodChips.options).fixedSize() }
-                ToolbarItem(placement: .primaryAction) {
-                    Toggle("Group by account", isOn: $groupByAccount).toggleStyle(.switch).controlSize(.small)
+                ToolbarItem(placement: .automatic) { PeriodPicker(period: $period, options: PeriodChips.options).fixedSize() }
+                ToolbarItem(placement: .automatic) {
+                    Toggle(isOn: $groupByAccount) { Label("Group by Account", systemImage: "line.3.horizontal.decrease") }
+                        .toggleStyle(.button).labelStyle(.titleAndIcon)
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Record", systemImage: "cart.badge.plus") { record(nil) }
+            ToolbarItem(placement: layout == .mac ? .automatic : .primaryAction) {
+                Button("Record", systemImage: "plus") { record(nil) }
                     .macTitleAndIcon()
                     .help("Record a buy, sell, dividend or other operation")
             }
         }
+        // The shell leaves New Transaction to this page, so the search field can come after it (the Mac search rule).
+        ToolbarItem(placement: .automatic) { ShellAddButton() }
+        if data?.overview != nil && layout == .mac {
+            ToolbarItem(placement: .automatic) { MacSearchField(text: $search, prompt: "Search holdings").padding(.horizontal, 6) }
+                .sharedBackgroundHidden()
+        }
         #else
         if layout == .phone && data?.overview != nil {
-            ToolbarItem(placement: .primaryAction) { Button("Record", systemImage: "cart.badge.plus") { record(nil) } }
+            ToolbarItem(placement: .primaryAction) { Button("Record", systemImage: "cart.badge.plus") { record(nil) }.pageActionLabel() }
         }
         #endif
     }
@@ -287,42 +302,38 @@ struct InvestmentsView: View {
     // MARK: Mac
 
     private func mac(_ data: InvestData, _ overview: PortfolioOverview) -> some View {
-        HStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 16) {
-                    #if os(macOS)
-                    InvestmentKPIs(overview: overview, performance: data.performance, accountNames: data.accountNames)
-                    Card(padding: 20) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("Performance").font(.title3.weight(.bold))
-                                Spacer()
-                                PerformanceLegend(
-                                    summary: overview.summary, currency: overview.displayCurrency, showsCost: data.points.last?.cost != nil,
-                                    showsValue: layout == .mac
-                                )
-                                if let first = data.points.first, let last = data.points.last {
-                                    Text("\(first.day.monthYear) to \(last.day.monthYear)").font(.subheadline)
-                                        .foregroundStyle(Theme.secondary)
-                                }
+        ScrollView {
+            VStack(spacing: 16) {
+                #if os(macOS)
+                InvestmentKPIs(overview: overview, performance: data.performance, accountNames: data.accountNames)
+                Card(padding: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Performance").font(.title3.weight(.bold))
+                            Spacer()
+                            PerformanceLegend(
+                                summary: overview.summary, currency: overview.displayCurrency, showsCost: data.points.last?.cost != nil,
+                                showsValue: layout == .mac
+                            )
+                            if let first = data.points.first, let last = data.points.last {
+                                Text("\(first.day.monthYear) to \(last.day.monthYear)").font(.subheadline)
+                                    .foregroundStyle(Theme.secondary)
                             }
-                            performanceChart(data, height: 190)
                         }
+                        performanceChart(data, height: 190)
                     }
-                    HoldingsTable(overview: overview, groupByAccount: groupByAccount, selected: Binding(
-                        get: { (selected ?? overview.byHolding.first?.key) }, set: { selected = $0 }
-                    ))
-                    #endif
                 }
-                .padding(20)
+                HoldingsTable(overview: overview, groupByAccount: groupByAccount, search: search, selected: Binding(
+                    get: { (selected ?? overview.byHolding.first?.key) }, set: { selected = $0 }
+                ))
+                #endif
             }
-            .frame(maxWidth: .infinity)
-            Divider()
-            inspector(overview)
-                .frame(width: 280)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(Theme.toolbarBackground)
+            .padding(20)
         }
+        #if os(macOS)
+        // The selected holding in the window's inspector, as Activity shows its transaction.
+        .macInspector { inspector(overview) }
+        #endif
     }
 }
 

@@ -41,6 +41,8 @@ nonisolated struct SubscriptionInput: Encodable {
     var accountId: Int?
     var nextDate: String?
     var notes: String?
+    /// "active" or "paused". Nil leaves it as it is.
+    var status: String?
 }
 
 /// A repeating payee the server found in the ledger.

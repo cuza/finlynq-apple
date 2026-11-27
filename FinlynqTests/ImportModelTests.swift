@@ -40,11 +40,11 @@ struct ImportModelTests {
     }
 
     @Test func detectsBankColumns() {
-        let mapping = ImportModel.detectMapping(headers: ["Transaction Date", "Description", "Amount", "Balance"])
+        let mapping = ImportColumns.detectMapping(headers: ["Transaction Date", "Description", "Amount", "Balance"])
         #expect(mapping?.date == "Transaction Date")
         #expect(mapping?.payee == "Description")
         #expect(mapping?.amount == "Amount")
-        #expect(ImportModel.detectMapping(headers: ["Foo", "Bar"]) == nil)
+        #expect(ImportColumns.detectMapping(headers: ["Foo", "Bar"]) == nil)
     }
 
     @Test func endingBalanceReadsSignsSymbolsAndTheLocale() {

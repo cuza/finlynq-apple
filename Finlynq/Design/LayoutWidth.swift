@@ -63,12 +63,16 @@ enum MacDesignWidth {
     static let investments: CGFloat = 1150
     /// Investments' iPad landscape layout: four returns in one row, as on iPad landscape's 900pt column.
     static let investmentsReturns: CGFloat = 900
-    /// MacActivity: the table's Amount column beside the 320pt inspector.
-    static let activity: CGFloat = 1100
     /// MacPlan: the 205 + 100 + 100 + 100 + 170 + 110 category table beside the 320pt inspector.
     static let budget: CGFloat = 1200
     /// MacStatement: the month table's KPI labels on one line.
     static let statement: CGFloat = 1100
+    /// MacCategorySpending: four KPI tiles and the transactions table's Note column beside the 320pt payees panel.
+    static let categorySpending: CGFloat = 1000
+    /// MacAccount: four KPI tiles and the transactions table's Balance column beside the 320pt account panel.
+    static let account: CGFloat = 1100
+    /// MacNetWorth: the group and month cards side by side, each with its figure columns.
+    static let netWorth: CGFloat = 1000
     /// MacInsights: the Category column and the month labels.
     static let insights: CGFloat = 960
     /// MacLoan: the stats row, the What-if row and the 120/120/110/140 schedule columns.
@@ -77,6 +81,18 @@ enum MacDesignWidth {
     static let review: CGFloat = 1160
     /// Review's account and date popups fit in the toolbar, and the date column is 64pt, not 48pt.
     static let reviewToolbar: CGFloat = 640
+    /// MacBills: four KPI tiles and the Upcoming table's Account, Amount and In INR columns.
+    static let bills: CGFloat = 900
+    /// MacGoals: four KPI tiles and the goal table's Progress and Needed columns.
+    static let goals: CGFloat = 960
+    /// MacGoal: the ring tile beside three KPI tiles, and the balance chart beside the 300pt side column.
+    static let goal: CGFloat = 960
+    /// MacCategory: the Left this month tile's figures, and the chart beside the 320pt side column.
+    static let category: CGFloat = 1000
+    /// MacAccounts: the net worth tile's chart, and a loan's status line beside the Balance and In INR columns.
+    static let accounts: CGFloat = 900
+    /// MacTax: four KPI tiles and the sales table's eight columns.
+    static let tax: CGFloat = 900
 }
 
 extension EnvironmentValues {
@@ -96,6 +112,9 @@ struct LayoutWidthReader: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var width: CGFloat?
+    #if os(macOS)
+    @Environment(\.macInspectorRoom) private var inspector
+    #endif
 
     func body(content: Content) -> some View {
         content
@@ -106,8 +125,8 @@ struct LayoutWidthReader: ViewModifier {
             .environment(\.layoutWidth, LayoutWidth(measured: width, typeSize: typeSize, sizeClass: sizeClass))
             #if os(macOS)
             // Only the Mac designs need the width itself. Whole points, so a fraction of a point doesn't redraw every
-            // screen that reads it.
-            .environment(\.layoutColumn, Self.column(width, typeSize: typeSize))
+            // screen that reads it. The designs draw the inspector inside the column, so an open one counts.
+            .environment(\.layoutColumn, Self.column(width.map { $0 + inspector }, typeSize: typeSize))
             #endif
     }
 

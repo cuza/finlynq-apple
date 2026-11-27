@@ -1,17 +1,25 @@
 import SwiftUI
 
-/// One goal (Goal.dc.html): progress ring, what is left, the monthly need against the recent pace, when that pace
-/// reaches the target, a year of the linked accounts' balance, and the linked accounts.
+/// One goal (Goal.dc.html, iPadGoal.dc.html): progress ring, what is left, the monthly need against the recent pace,
+/// when that pace reaches the target, a year of the linked accounts' balance, and the linked accounts. A pushed page in
+/// a `.wide` column puts them in two columns with the money paid in. `.pane` is the goal beside the Goals list
+/// (iPadGoals.dc.html), with its name and Edit menu in the pane.
 struct GoalDetailView: View {
+    enum Style { case page, pane }
+
     let goalId: Int
+    var style = Style.page
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
+    @Environment(\.layoutColumn) private var column
     @Environment(\.presentEditor) private var present
+    @Environment(\.dismiss) private var dismiss
     @State private var attempt = 0
-    /// The loaded goal, for the Edit button in the bar.
+    /// The loaded goal, for the Edit menu in the bar.
     @State private var loaded: Goal?
     @State private var writing = false
     @State private var writeError: String?
+    @State private var confirmDelete = false
 
     struct Data {
         let goal: Goal?
@@ -19,28 +27,59 @@ struct GoalDetailView: View {
         let balance: [(Date, Double)]?
         /// Each linked account's latest balance, by account id.
         let accountBalances: [Int: Double]
+        /// Other open goals linked to one of this goal's accounts, so they count the same money.
+        let sharing: [Goal]
+        /// The latest money into the first linked account; nil when it failed to load.
+        let moneyIn: [Transaction]?
     }
 
     private var today: Date { Fixtures.today }
+    /// Two columns, for a pushed page in iPad landscape (iPadGoal.dc.html).
+    private var twoColumns: Bool { style == .page && width == .wide }
+    /// MacGoal.dc.html, for a pushed page in a Mac window wide enough for it.
+    private var macDesign: Bool {
+        #if os(macOS)
+        style == .page && LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.goal)
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         Reloader(id: "\(goalId)|\(session.revision)|\(attempt)", source: "goal") { try await load() } content: { data in
             if let goal = data.goal {
-                content(goal, data)
+                page(goal, data)
                     .onChange(of: goal, initial: true) { loaded = goal }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { statusBar(goal) }
             } else {
                 EmptyState(title: "Goal not found", message: "It may have been deleted.", symbol: "target")
             }
         }
         .background(Theme.page)
-        .modifier(PushedPageBar(enabled: true, title: loaded?.displayName ?? "Goal") {
-            if let loaded { Button("Edit", systemImage: "pencil") { present(.editGoal(loaded)) } }
+        .toolbar {
+            // MacGoal.dc.html: Mark Complete after Edit, so this toolbar comes before the bar's. Edit's menu keeps
+            // Mark active for a completed goal.
+            if macDesign, let loaded, loaded.status != "completed" {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Mark Complete", systemImage: "checkmark") {
+                        Task { await update(GoalUpdate(id: loaded.id, status: "completed")) }
+                    }
+                    .pageActionLabel().disabled(writing)
+                }
+            }
+        }
+        .modifier(PushedPageBar(enabled: style == .page, title: loaded?.displayName ?? "Goal",
+                                subtitle: loaded.map { "\(GoalModel.typeName($0.type)) goal" }) {
+            if let loaded { editMenu(loaded) }
         })
         .alert("Couldn't save the goal", isPresented: Binding { writeError != nil } set: { if !$0 { writeError = nil } }) {
             Button("OK") {}
         } message: {
             Text(writeError ?? "")
+        }
+        .confirmationDialog("Delete this goal?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await delete() } }
+        } message: {
+            Text("The linked accounts and their transactions stay.")
         }
     }
 
@@ -56,58 +95,99 @@ struct GoalDetailView: View {
         }
     }
 
-    /// "Mark complete", or "Mark active" on a completed goal (Goal.dc.html bottom bar).
-    private func statusBar(_ goal: Goal) -> some View {
-        let completed = goal.status == "completed"
-        return VStack(spacing: 0) {
-            Divider()
-            Button { Task { await update(GoalUpdate(id: goal.id, status: completed ? "active" : "completed")) } } label: {
-                Label(completed ? "Mark active" : "Mark complete", systemImage: completed ? "arrow.uturn.backward" : "checkmark")
-                    .font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
-                    .frame(maxWidth: .infinity).frame(height: 50)
-                    .background(Theme.accentTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(writing)
-            .frame(maxWidth: 680)
-            .padding(.horizontal, 20).padding(.vertical, 12)
+    private func delete() async {
+        guard let loaded else { return }
+        do {
+            try await session.api.deleteGoal(id: loaded.id)
+            if style == .page { dismiss() }
+            await session.didSave()
+        } catch {
+            writeError = error.localizedDescription
         }
-        .background(Theme.page)
+    }
+
+    /// Edit: the goal's editor, its target date, Mark complete (or active) and Delete (iPadGoal.dc.html).
+    private func editMenu(_ goal: Goal) -> some View {
+        let completed = goal.status == "completed"
+        return Menu {
+            Button("Edit goal", systemImage: "pencil") { present(.editGoal(goal)) }
+            Button("Set target date", systemImage: "calendar") { present(.editGoal(goal)) }
+            Divider()
+            Button(completed ? "Mark active" : "Mark complete", systemImage: completed ? "arrow.uturn.backward" : "checkmark") {
+                Task { await update(GoalUpdate(id: goal.id, status: completed ? "active" : "completed")) }
+            }
+            Divider()
+            Button("Delete goal", systemImage: "trash", role: .destructive) { confirmDelete = true }
+        } label: {
+            Label("Edit", systemImage: "pencil").pageActionLabel()
+        }
+        .accessibilityIdentifier("goalEdit")
+        .disabled(writing)
     }
 
     private func load() async throws -> Data {
         async let goals = session.api.goals()
         async let history = optionalLoad("goal balance") { try await session.api.netWorthHistory(period: "1y") }
-        let goal = try await goals.first { $0.id == goalId }
-        let ids = Set(goal?.accountIds ?? goal?.accountId.map { [$0] } ?? [])
-        let series = await history?.series
-        let balance = series?.compactMap { point -> (Date, Double)? in
-            guard let members = point.members else { return nil }
-            return (point.day, members.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.value })
+        let all = try await goals
+        let goal = all.first { $0.id == goalId }
+        let ids = Set(goal.map(GoalStyle.accountIds) ?? [])
+        let first = goal.flatMap { GoalStyle.accountIds($0).first }
+        async let moneyIn = optionalLoad("goal money in") { () -> [Transaction] in
+            guard let first else { return [] }
+            return try await session.api.transactions(TransactionQuery(accountId: first, limit: 50)).data
         }
+        let series = await history?.series
+        // Days before the linked accounts held anything are padding, and would count the whole balance as this year's pace.
+        let balance = series.map { GoalStyle.balance($0, ids: ids) }
         let latest = series?.last?.members?.filter { ids.contains($0.id) } ?? []
-        return Data(goal: goal, balance: balance, accountBalances: Dictionary(latest.map { ($0.id, $0.value) }) { first, _ in first })
+        let deposits = await moneyIn?.filter { $0.amount > 0 }.sorted { $0.date > $1.date }.prefix(3).map { $0 }
+        return Data(goal: goal, balance: balance, accountBalances: Dictionary(latest.map { ($0.id, $0.value) }) { first, _ in first },
+                    sharing: goal.map { GoalStyle.sharing($0, in: all) } ?? [], moneyIn: deposits)
+    }
+
+    @ViewBuilder
+    private func page(_ goal: Goal, _ data: Data) -> some View {
+        #if os(macOS)
+        if macDesign { MacGoal(page: self, goal: goal, data: data) { attempt += 1 } } else { content(goal, data) }
+        #else
+        content(goal, data)
+        #endif
     }
 
     private func content(_ goal: Goal, _ data: Data) -> some View {
-        let wide = width == .wide
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(subtitle(goal)).font(.subheadline).foregroundStyle(Theme.secondary)
-                progressCard(goal, data)
-                balanceCard(goal, data)
-                accountsCard(goal, data)
+                if style == .pane {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(goal.displayName).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+                        Spacer()
+                        editMenu(goal).font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                    }
+                } else if !twoColumns {
+                    Text(subtitle(goal)).font(.subheadline).foregroundStyle(Theme.secondary)
+                }
+                if twoColumns {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(spacing: 16) {
+                            progressCard(goal, data)
+                            if let moneyIn = data.moneyIn, !moneyIn.isEmpty { GoalMoneyIn(rows: moneyIn, account: goal.accounts?.first) }
+                        }
+                        VStack(spacing: 16) { balanceCard(goal, data); accountsCard(goal, data) }
+                    }
+                } else {
+                    progressCard(goal, data)
+                    balanceCard(goal, data)
+                    accountsCard(goal, data)
+                }
             }
-            .padding(.horizontal, wide ? 28 : 20).padding(.bottom, 24)
-            .frame(maxWidth: wide ? 720 : .infinity, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, style == .pane ? 16 : 20).padding(.top, style == .pane ? 12 : 0).padding(.bottom, 24)
         }
     }
 
+    /// "Savings goal · by Dec 2027", or "· no target date".
     private func subtitle(_ goal: Goal) -> String {
-        let deadline = GoalStyle.deadline(goal).map { "by " + $0.formatted(.dateTime.month(.abbreviated).year()) }
-        return ["\(GoalModel.typeName(goal.type)) goal", deadline].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        let deadline = GoalStyle.deadline(goal).map { "by " + $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "no target date"
+        return "\(GoalModel.typeName(goal.type)) goal \u{00B7} \(deadline)"
     }
 
     // MARK: Progress
@@ -157,28 +237,42 @@ struct GoalDetailView: View {
                     }
                 }
                 Divider()
-                figures(currency: amounts.currency, needed: needed, pace: pace, deadline: deadline, projected: projected)
+                figures(goal, needed: needed, pace: pace, deadline: deadline, projected: projected)
             }
         }
     }
 
-    private func figures(currency: String, needed: Double?, pace: Double?, deadline: Date?, projected: Date?) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
-            GridRow {
-                stat("Needed", needed.map { "\($0.wholeMoney(currency)) / month" } ?? "No target date")
-                stat("Your pace", pace.map { "\($0.wholeMoney(currency)) / month" } ?? "\u{2013}", detail: "last 6 months")
-            }
-            GridRow {
-                stat("Target date", deadline.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "None")
-                stat("At this pace", projected.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "Not moving",
-                     detail: projection(projected, deadline).text, detailColor: projection(projected, deadline).color)
+    /// Needed and Target date beside the pace. Without a target date both would say so, so one button to set it
+    /// takes their place.
+    private func figures(_ goal: Goal, needed: Double?, pace: Double?, deadline: Date?, projected: Date?) -> some View {
+        let currency = GoalModel.amounts(goal).currency
+        let paceStat = stat("Your pace", pace.map { "\($0.wholeMoney(currency)) / month" } ?? "\u{2013}", detail: "last 6 months")
+        let projectedStat = stat("At this pace", projected.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "Not moving",
+                                 detail: projection(projected, deadline).text, detailColor: projection(projected, deadline).color)
+        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
+            if let deadline, let needed {
+                GridRow {
+                    stat("Needed", "\(needed.wholeMoney(currency)) / month")
+                    paceStat
+                }
+                GridRow {
+                    stat("Target date", deadline.formatted(.dateTime.month(.abbreviated).year()))
+                    projectedStat
+                }
+            } else {
+                GridRow { paceStat; projectedStat }
+                GridRow { SetTargetDateRow { present(.editGoal(goal)) }.gridCellColumns(2) }
             }
         }
     }
 
-    /// "5 months early" or "2 months late", against the target date.
-    private func projection(_ projected: Date?, _ deadline: Date?) -> (text: String?, color: Color) {
-        guard let projected, let deadline else { return (nil, Theme.secondary) }
+    /// "5 months early" or "2 months late" against the target date, or "14 months from now" without one.
+    func projection(_ projected: Date?, _ deadline: Date?) -> (text: String?, color: Color) {
+        guard let projected else { return (nil, Theme.secondary) }
+        guard let deadline else {
+            let months = GoalModel.months(from: today, to: projected)
+            return months > 0 ? ("\(months) \(months == 1 ? "month" : "months") from now", Theme.secondary) : (nil, Theme.secondary)
+        }
         let months = GoalModel.months(from: projected, to: deadline)
         if months == 0 { return ("right on time", Theme.positive) }
         let count = "\(abs(months)) \(abs(months) == 1 ? "month" : "months")"
@@ -196,6 +290,9 @@ struct GoalDetailView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
+}
+
+extension GoalDetailView {
     // MARK: Balance
 
     @ViewBuilder
@@ -210,7 +307,8 @@ struct GoalDetailView: View {
                     HStack {
                         Text("Balance").font(.headline).foregroundStyle(Theme.text)
                         Spacer()
-                        Text("\(HomeModel.signedChange(change, percent: nil, currency: amounts.currency)) in \(months) months")
+                        let span = HomeModel.sinceLabel(first: first.0, last: last.0, period: "1y") ?? "in \(months) months"
+                        Text("\(HomeModel.signedChange(change, percent: nil, currency: amounts.currency)) \(span)")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(change >= 0 ? Theme.positive : Theme.negative)
                     }
                     TimeSeriesChart(
@@ -234,11 +332,19 @@ struct GoalDetailView: View {
     // MARK: Accounts
 
     private func accountsCard(_ goal: Goal, _ data: Data) -> some View {
-        let ids = goal.accountIds ?? goal.accountId.map { [$0] } ?? []
+        let ids = GoalStyle.accountIds(goal)
         let accounts = ids.compactMap { id in session.accounts.first { $0.id == id } }
         return Card(padding: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Linked accounts").font(.headline).foregroundStyle(Theme.text).padding(.bottom, 4)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Linked accounts").font(.headline).foregroundStyle(Theme.text)
+                    Spacer()
+                    if !accounts.isEmpty {
+                        Text("\(accounts.count) \(accounts.count == 1 ? "account" : "accounts")")
+                            .font(.footnote).foregroundStyle(Theme.secondary)
+                    }
+                }
+                .padding(.bottom, 4)
                 if accounts.isEmpty {
                     Text("No accounts linked yet. Link one to track progress.").font(.footnote).foregroundStyle(Theme.secondary)
                 } else {
@@ -250,8 +356,11 @@ struct GoalDetailView: View {
                                 )
                                 IconTile(symbol: symbol, tint: Theme.positive, background: Theme.positiveTint, size: 34)
                                 VStack(alignment: .leading, spacing: 2) {
+                                    let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
                                     Text(account.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                                    Text(account.group).font(.subheadline).foregroundStyle(Theme.secondary)
+                                    let names = others.map(\.displayName).joined(separator: ", ")
+                                    Text(others.isEmpty ? account.group : "Also linked to \(names)")
+                                        .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                                 Spacer()
                                 if let balance = data.accountBalances[account.id] {
@@ -265,6 +374,10 @@ struct GoalDetailView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
+                if !data.sharing.isEmpty {
+                    SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too, so the "
+                        + "goals add up to more than you have.").padding(.top, 6)
                 }
                 linkMenu(goal, linked: ids)
             }

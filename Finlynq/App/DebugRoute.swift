@@ -13,8 +13,9 @@ import AppKit
 ///     loan:<id>, account:<id>, goal:<id>, category:<id>, holding:<symbol>, applepay (the Apple Pay setup screen),
 ///     categories (Settings > Categories), categories:<id> (that list with the category's editor open) and
 ///     categories-refused:<id> (the editor showing a refused delete). On the Mac, settings-categories[:<id>] also opens
-///     the Settings window on its Categories tab.
-///   - Sheets: add, add-invest, import (the statement import sheet, on Activity). settings opens the Settings sheet
+///     the Settings window on its Categories tab, and settings-general, -data, -import and -security on that tab.
+///   - Sheets: add, add-invest, import (the statement import sheet, on Activity), import-mapping (that sheet with its
+///     column editor open). settings opens the Settings sheet
 ///     on iPhone and the Settings sidebar item on iPad and Mac.
 ///   - Whole-window screens: signin (the sign-in form, even when signed in) and setup (first-run setup on its
 ///     Accounts step).
@@ -62,6 +63,11 @@ struct DebugRoute {
         FileHandle.standardError.write(Data("FINLYNQ_READY \(current.name)\n".utf8))
     }
 
+    /// A category's spending this month so far, as Insights' Month period opens it.
+    private static func spending(_ id: Int) -> AppRoute {
+        .categorySpending(id, start: BudgetModel.monthKey(Fixtures.today) + "-01", end: APIDate.string(Fixtures.today))
+    }
+
     init(_ value: String) {
         name = value
         let parts = value.split(separator: ":", maxSplits: 1).map(String.init)
@@ -83,7 +89,8 @@ struct DebugRoute {
             "transaction": ("activity", AppRoute.transaction), "loan": ("debts", AppRoute.loan),
             "account": ("accounts", AppRoute.account), "goal": ("goals", AppRoute.goal), "category": ("budget", AppRoute.category),
             "categories": ("home", { _ in .categories }), "categories-refused": ("home", { _ in .categories }),
-            "settings-categories": ("home", { _ in .categories })
+            "settings-categories": ("home", { _ in .categories }),
+            "spending": ("insights", Self.spending)
         ]
         var root = "home"
         if roots[key] != nil, arg == nil {
@@ -99,12 +106,13 @@ struct DebugRoute {
             pushed = .holding(arg)
         } else if value == "add" || value == "add-invest" {
             sheet = .add(value == "add" ? .expense : .invest)
-        } else if value == "import" {
+        } else if value == "import" || value == "import-mapping" {
             root = "activity"
             sheet = .importStatement
         } else if value == "settings" {
             sheet = .settings
-        } else if isStandalone {
+        } else if isStandalone || ["settings-general", "settings-data", "settings-import", "settings-security"].contains(value) {
+            // The Mac Settings tabs open in their own window over Home (DebugOpenSettings).
             root = "home"
         } else {
             FileHandle.standardError.write(Data("FINLYNQ_ROUTE \(value) is unknown, opening Home\n".utf8))
@@ -198,12 +206,28 @@ private struct DebugSheet: ViewModifier {
     @State private var kind: AddModel.Kind?
     @State private var importing = false
 
+    /// Fixtures/import-preview.json's rows as "Date,Description,Amount,Balance" with US dates and a running balance.
+    private static var sampleCSV: Data {
+        let preview = Fixtures.data(for: "/api/import/preview").flatMap { try? JSONDecoder().decode(ImportPreview.self, from: $0) }
+        var balance = -9057.95
+        let rows = ((preview?.valid ?? []) + (preview?.duplicates ?? [])).sorted { $0.date > $1.date }.map { row in
+            defer { balance -= row.amount }
+            let parts = row.date.split(separator: "-")
+            let date = parts.count == 3 ? "\(parts[1])/\(parts[2])/\(parts[0])" : row.date
+            return "\(date),\"\(row.payee)\",\(String(format: "%.2f", row.amount)),\(String(format: "%.2f", balance))"
+        }
+        return Data((["Date,Description,Amount,Balance"] + rows).joined(separator: "\n").utf8)
+    }
+
     func body(content: Content) -> some View {
         content
             .sheet(item: $kind) { AddSheet(kind: $0).onAppear { DebugRoute.markReady() } }
             .sheet(isPresented: $importing) {
-                // Fixture mode answers the preview with Fixtures/import-preview.json, whatever the file holds.
-                ImportSheet(sample: UploadFile(filename: "chequing-nov.csv", data: Data())).onAppear { DebugRoute.markReady() }
+                // Fixture mode answers the preview with Fixtures/import-preview.json, whatever the file holds. The file is
+                // that preview as a bank would write it, so the column editor has cells to read.
+                ImportSheet(sample: UploadFile(filename: "chequing-nov.csv", data: Self.sampleCSV),
+                            startEditing: DebugRoute.current?.name == "import-mapping")
+                    .onAppear { DebugRoute.markReady() }
             }
             .onAppear {
                 if case .add(let kind) = DebugRoute.current?.sheet { self.kind = kind }

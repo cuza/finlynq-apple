@@ -54,11 +54,12 @@ struct MacBudgetSummary: View {
             .frame(width: 205, alignment: .leading)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                label("Left to plan")
-                figure(summary.leftToPlan.wholeMoney(currency), color: summary.leftToPlan < 0 ? Theme.negative : Theme.text)
+                let left = BudgetModel.leftToPlan(summary)
+                label(left.label)
+                figure(left.amount.wholeMoney(currency), color: left.amount < 0 ? Theme.negative : Theme.text)
                 if summary.plannedIncome > 0, abs(summary.leftToPlan) < 0.5 {
                     Chip(text: "All income is budgeted", tint: Theme.positive, background: Theme.positiveTint)
-                } else if summary.leftToPlan < 0 {
+                } else if left.amount < 0 {
                     Chip(text: "Plans exceed income", tint: Theme.negative, background: Theme.negativeTint)
                 }
             }
@@ -82,9 +83,11 @@ struct MacBudgetSummary: View {
 }
 
 /// MacPlan.dc.html: groups and their categories with budgeted, spent, left, progress and the 3-month average.
-/// Clicking a row selects it; the selected row's budgeted cell is a text field that saves on Return.
+/// Clicking a row selects it, as in Activity, and the arrow keys move the selection. Double-clicking a row or pressing
+/// Return turns its budgeted cell into a text field that saves on Return; Escape or clicking away puts the amount back.
 struct MacBudgetTable: View {
     let budget: BudgetMonth
+    let month: Date
     let currency: String
     let selected: String?
     let color: (String) -> Color
@@ -96,6 +99,11 @@ struct MacBudgetTable: View {
     /// Set while a cell's save is in flight, so a second Return doesn't send it again.
     @State private var saving = false
     @FocusState private var editing: Bool
+    /// The row whose budgeted cell is a text field.
+    @State private var editingKey: String?
+    /// The table has keyboard focus, for the arrow keys and Return.
+    @FocusState private var focused: Bool
+    @State private var opened: AppRoute?
 
     private static let columns: [CGFloat] = [100, 100, 100, 170, 110]
 
@@ -107,12 +115,10 @@ struct MacBudgetTable: View {
             )
             .font(.callout.weight(.medium)).foregroundStyle(Theme.secondary).frame(height: 32)
             Divider()
-            ForEach(budget.spending.filter { group in
-                group.lines.contains { ($0.budgeted ?? 0) > 0 || $0.actual > 0 }
-            }) { group in
+            ForEach(groups) { group in
                 groupRow(group)
                 Divider()
-                ForEach(group.lines.filter { ($0.budgeted ?? 0) > 0 || $0.actual > 0 }) { line in
+                ForEach(group.lines.filter(Self.isShown)) { line in
                     lineRow(line, group: group)
                     Divider()
                 }
@@ -125,7 +131,70 @@ struct MacBudgetTable: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.cardBorder))
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .shadow(color: Theme.cardShadow, radius: 1, y: 1)
-        .onChange(of: selected, initial: true) { resetDraft() }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        // Key presses, not onMoveCommand, which the scroll view around the table took for scrolling.
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+            guard editingKey == nil else { return .ignored }
+            move(upward: press.key == .upArrow)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard editingKey == nil, let selected else { return .ignored }
+            startEditing(selected)
+            return .handled
+        }
+        .navigationDestination(item: $opened) { RouteDestination(route: $0) }
+        .onChange(of: selected, initial: true) { _, key in
+            // Double-clicking another row selects it and starts editing it in one go.
+            if editingKey != key { editingKey = nil }
+            resetDraft()
+        }
+        .onChange(of: editing) { _, focused in
+            if !focused { stopEditing() }
+        }
+    }
+
+    private static func isShown(_ line: BudgetMonth.Line) -> Bool { (line.budgeted ?? 0) > 0 || line.actual > 0 }
+
+    private var groups: [BudgetMonth.Group] { budget.spending.filter { $0.lines.contains(where: Self.isShown) } }
+
+    /// Up and down select the line above or below, across groups.
+    private func move(upward: Bool) {
+        let keys = groups.flatMap { $0.lines.filter(Self.isShown).map(\.key) }
+        guard !keys.isEmpty else { return }
+        let index = selected.flatMap { keys.firstIndex(of: $0) }
+        select(keys[index.map { upward ? max($0 - 1, 0) : min($0 + 1, keys.count - 1) } ?? 0])
+    }
+
+    @ViewBuilder
+    private func menu(_ line: BudgetMonth.Line) -> some View {
+        Button("Edit Budget") { startEditing(line.key) }
+        if let average = line.average3, average > 0 {
+            Button("Use 3-Month Average (\(average.wholeMoney(currency)))") { Task { _ = await save(line, average.rounded()) } }
+        }
+        if line.budgeted != nil { Button("Clear Budget") { Task { _ = await save(line, nil) } } }
+        if let id = line.categoryId {
+            Divider()
+            Button("Show Transactions") {
+                let bounds = ActivityModel.bounds(of: month)
+                opened = .categorySpending(id, start: bounds.start, end: bounds.end)
+            }
+        }
+    }
+
+    private func startEditing(_ key: String) {
+        select(key)
+        editingKey = key
+        resetDraft()
+        DispatchQueue.main.async { editing = true }
+    }
+
+    private func stopEditing() {
+        editingKey = nil
+        resetDraft()
+        focused = true
     }
 
     // swiftlint:disable:next function_parameter_count
@@ -191,7 +260,7 @@ struct MacBudgetTable: View {
         return row(
             Text(line.name).fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(status == .over ? Theme.negative : Theme.text).padding(.leading, 16),
-            budgetCell(line, isSelected: isSelected),
+            budgetCell(line),
             Text(line.actual.wholeMoney(currency)).foregroundStyle(status == .over ? Theme.negative : Theme.text),
             leftText,
             progress(line.actual, budgeted, color: barColor),
@@ -201,17 +270,25 @@ struct MacBudgetTable: View {
         .background(isSelected ? Theme.accentTint : status == .over ? Theme.negativeTint : .clear)
         .overlay(alignment: .leading) { if isSelected { Theme.accent.frame(width: 3) } }
         .contentShape(Rectangle())
-        .onTapGesture { select(line.key) }
+        .onTapGesture(count: 2) { startEditing(line.key) }
+        // Simultaneous, so a single click selects at once instead of waiting out the double-click interval.
+        .simultaneousGesture(TapGesture().onEnded {
+            select(line.key)
+            focused = true
+        })
+        .contextMenu { menu(line) }
+        .accessibilityAction(named: "Edit budget") { startEditing(line.key) }
     }
 
     @ViewBuilder
-    private func budgetCell(_ line: BudgetMonth.Line, isSelected: Bool) -> some View {
-        if isSelected {
+    private func budgetCell(_ line: BudgetMonth.Line) -> some View {
+        if editingKey == line.key {
             HStack(spacing: 4) {
                 Text(currencySymbol).foregroundStyle(Theme.secondary)
                 TextField("Budget", text: $draft)
                     .textFieldStyle(.plain).multilineTextAlignment(.trailing).focused($editing)
-                    .onSubmit { Task { await commit(line) } }
+                    .onSubmit { Task { await commit(line); editingKey = nil } }
+                    .onExitCommand { stopEditing() }
                     .disabled(saving)
                     .accessibilityLabel("Budget for \(line.name)")
             }

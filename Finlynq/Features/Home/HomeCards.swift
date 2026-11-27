@@ -147,7 +147,7 @@ struct NetWorthCard: View {
     private var periodChange: (text: String, isUp: Bool)? {
         HomeModel.change(data.history).map {
             let text = HomeModel.signedChange($0.amount, percent: $0.percent, currency: currency)
-            return (text + " " + HomeModel.periodLabel(period), $0.amount >= 0)
+            return (text + " " + HomeModel.periodLabel(period, series: data.history), $0.amount >= 0)
         }
     }
 
@@ -305,7 +305,8 @@ struct KPIRow: View {
             tile(
                 "Net worth", MoneyText.format(data.dashboard.netWorth, currency: currency),
                 change.map {
-                    (HomeModel.signedChange($0.amount, percent: $0.percent, currency: currency) + " " + HomeModel.periodLabel(period),
+                    (HomeModel.signedChange($0.amount, percent: $0.percent, currency: currency) + " "
+                        + HomeModel.periodLabel(period, series: data.history),
                      sign($0.amount))
                 },
                 route: .netWorth

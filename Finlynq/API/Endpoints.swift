@@ -55,6 +55,21 @@ extension APIClient {
         try await get("/api/transactions", query: query.items)
     }
 
+    /// Every row the query matches, a page at a time.
+    /// ponytail: stops at 5,000 rows; page the screen instead if a query passes that.
+    func allTransactions(_ query: TransactionQuery, pageSize: Int = 500) async throws -> [Transaction] {
+        var query = query
+        query.limit = pageSize
+        var rows: [Transaction] = []
+        while rows.count < 5000 {
+            query.offset = rows.count
+            let page = try await transactions(query)
+            rows += page.data
+            if page.data.count < pageSize || rows.count >= page.total { break }
+        }
+        return rows
+    }
+
     /// One row by id, or nil when the server has none.
     func transaction(id: Int) async throws -> Transaction? {
         let page: TransactionPage = try await get("/api/transactions", query: ["id": String(id)])

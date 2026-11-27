@@ -58,6 +58,14 @@ nonisolated enum BudgetModel {
         return (over, zip(rows, isOver).filter { !$0.1 }.map(\.0))
     }
 
+    /// The summary's last figure. With no income planned, "Left to plan" is only the budgets as a negative, which reads
+    /// as overspending on any month, so it shows what is budgeted instead. The amount is negative only when planned
+    /// income exists and the budgets pass it.
+    static func leftToPlan(_ summary: BudgetMonth.Summary) -> (label: String, amount: Double) {
+        guard summary.plannedIncome > 0 else { return ("Budgeted", summary.plannedSpending + summary.plannedDebt) }
+        return ("Left to plan", summary.leftToPlan)
+    }
+
     /// `YYYY-MM` for a date.
     static func monthKey(_ date: Date) -> String { String(APIDate.string(date).prefix(7)) }
 
@@ -93,6 +101,33 @@ nonisolated enum BudgetModel {
             date = following
         }
         return dates
+    }
+
+    /// Every bill due from `start` through `end`, soonest first, as Bills and the calendar list them: each active
+    /// subscription on every due date (a weekly one four or five times a month), and each unpaid loan payment from
+    /// the month's budget on its due dates. Amounts are in the display currency. `loanPayers` maps a loan's account
+    /// id to the account that pays it (`Session.loanPayers`).
+    static func bills(
+        _ subscriptions: [Subscription], budget: BudgetMonth?, loanPayers: [Int: (id: Int, name: String)] = [:],
+        from start: Date, through end: Date
+    ) -> [Bill] {
+        let fromSubscriptions = subscriptions.filter { $0.status == "active" }.flatMap { sub in
+            BudgetModel.occurrences(next: APIDate.parse(sub.nextDate ?? "") ?? .distantPast, frequency: sub.frequency, from: start,
+                                    through: end)
+            .map {
+                Bill(id: "s\(sub.id)-\(APIDate.string($0))", name: sub.displayName, date: $0, amount: sub.displayAmount ?? sub.amount,
+                     category: sub.categoryName, account: sub.accountName, accountId: sub.accountId)
+            }
+        }
+        let first = calendar.startOfDay(for: start)
+        let loans = (budget?.debt ?? []).filter { $0.paid < $0.planned }.flatMap { debt -> [Bill] in
+            let payer = loanPayers[debt.accountId]
+            return (debt.dueDates ?? []).compactMap(APIDate.parse).filter { $0 >= first && $0 <= end }.map {
+                Bill(id: "l\(debt.accountId)-\(APIDate.string($0))", name: debt.name, date: $0, amount: debt.planned - debt.paid,
+                     category: "Payment", account: payer?.name, accountId: payer?.id, isLoan: true)
+            }
+        }
+        return (fromSubscriptions + loans).sorted { $0.date < $1.date }
     }
 
     /// Recurring payments the user doesn't track yet: outgoing, not a transfer, and no subscription of the same name.

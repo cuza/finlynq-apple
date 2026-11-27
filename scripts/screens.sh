@@ -5,7 +5,10 @@
 #
 # Routes are the FINLYNQ_ROUTE values in Finlynq/App/DebugRoute.swift: home, activity, budget, bills, goals,
 # accounts, investments, debts, insights, review, calendar, statement, netWorth, tax, settings, signin, setup, applepay,
-# add, add-invest, import, categories, categories:<id>, categories-refused:<id>, transaction:<id>, loan:<id>, account:<id>, goal:<id>, category:<id>, holding:<symbol>.
+# add, add-invest, import, categories, categories:<id>, categories-refused:<id>, transaction:<id>, loan:<id>, account:<id>, goal:<id>, category:<id>, spending:<id>, holding:<symbol>.
+# Mac only: settings-general|data|categories|import|security (a Settings window tab) and settings-categories:<id>.
+# On the Mac, settings captures the Settings window (Command-comma) on General, the window Mac users see. categories
+# and applepay have no Mac entry point and are skipped there.
 # Fixture ids: transaction 291947, loan 267, account 4100, goal 713, category 8486. Writes, all git-ignored:
 #   screens/design/<Design>.png                          docs/design/<Design>.dc.html rendered by headless Chrome
 #   screens/app/<platform>-<route>-<appearance>.png      the app in the simulator (iPhone 17, iPad) or the Mac window
@@ -30,13 +33,13 @@ while [ $# -gt 0 ]; do
   case $1 in
     --platform) [ "$2" = all ] || PLATFORMS=$2; shift 2 ;;
     --appearance) [ "$2" = both ] || APPEARANCES=$2; shift 2 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) ROUTES="$ROUTES $1"; shift ;;
   esac
 done
 [ -n "$ROUTES" ] || { echo "usage: scripts/screens.sh [--platform iphone|ipad|mac|all] [--appearance light|dark|both] <route>..." >&2; exit 1; }
 for route in $ROUTES; do
-  echo "$route" | grep -Eq '^(home|activity|budget|bills|goals|accounts|investments|debts|insights|review|calendar|statement|netWorth|tax|settings|signin|setup|applepay|add|add-invest|import|(settings-)?categories(:[0-9]+)?|categories-refused:[0-9]+|(transaction|loan|account|goal|category):[0-9]+|holding:[A-Za-z0-9._-]+)$' ||
+  echo "$route" | grep -Eq '^(home|activity|budget|bills|goals|accounts|investments|debts|insights|review|calendar|statement|netWorth|tax|settings|signin|setup|applepay|add|add-invest|import|import-mapping|(settings-)?categories(:[0-9]+)?|settings-(general|data|import|security)|categories-refused:[0-9]+|(transaction|loan|account|goal|category|spending):[0-9]+|holding:[A-Za-z0-9._-]+)$' ||
     { echo "error: unknown route '$route' (see scripts/screens.sh --help)" >&2; exit 2; }
 done
 
@@ -61,17 +64,24 @@ design_for() {
   case $2 in
     home) base=Home ;; activity) base=Activity ;; add) base=Add ;; add-invest) base=Invest ;; review) base=Review ;;
     import) base=Import ;; categories) base=CategoriesList ;; categories:*) base=CategoryEditor ;;
-    categories-refused:*) base=CategoryDeleteBlocked ;;
+    categories-refused:*) base=CategoryDeleteBlocked ;; spending:*) base=CategorySpending ;;
     calendar) base=Calendar ;; budget) base=Plan ;; bills) base=Bills ;; goals) base=Goals ;;
     accounts) base=Wealth ;; investments) base=Investments ;; debts) base=Debts ;; insights) base=Insights ;;
-    statement) base=Statement ;; netWorth) base=NetWorth ;; tax) base=Tax ;; settings) base=Settings ;;
+    statement) base=Statement ;; netWorth) base=NetWorth ;; tax) base=Tax ;;
+    settings|settings-general) base=Settings ;; settings-categories*) base=Categories ;;
     signin) base=SignIn ;; setup) base=Setup ;; applepay) base=ApplePay ;;
     transaction:*) base=Transaction ;; loan:*) base=Loan ;; account:*) base=Account ;; goal:*) base=Goal ;;
     category:*) base=Category ;; holding:*) base=Holding ;;
     *) return 0 ;;
   esac
-  # The iPad portrait board for the Wealth tab is named after its sidebar row, Accounts.
-  [ "$1" = ipadp ] && [ "$base" = Wealth ] && base=Accounts
+  # The iPad and Mac boards for the Wealth tab are named after its sidebar row, Accounts.
+  [ "$1" != iphone ] && [ "$base" = Wealth ] && base=Accounts
+  # The iPad portrait board for Plan's first page is named after its sidebar row, Budget.
+  [ "$1" = ipadp ] && [ "$base" = Plan ] && base=Budget
+  # The Mac statement opens in its list view; MacStatement is the table view.
+  [ "$1" = mac ] && [ "$base" = Statement ] && base=StatementList
+  # The Mac's invest form is a kind of its Add sheet.
+  [ "$1" = mac ] && [ "$base" = Invest ] && base=AddInvest
   case $1 in iphone) name=$base ;; ipad) name=iPad$base ;; ipadp) name=iPadP$base ;; mac) name=Mac$base ;; esac
   [ -f "docs/design/$name.dc.html" ] && echo "$name"
   return 0
@@ -181,16 +191,24 @@ boot_portrait() {
   prepare_sim "$1"
 }
 
-# On-screen window id of a process, waiting up to 10 s for it to appear.
+# On-screen window of a process as "id x,y,w,h", waiting up to 10 s for it to appear: window_id <pid> [width].
+# With a width, only a window that wide (the 720pt Settings window).
 window_id() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    wid=$(PID=$1 swift - <<'EOF' 2>/dev/null
+    wid=$(PID=$1 WIDTH=${2:-} swift - <<'EOF' 2>/dev/null
 import CoreGraphics
 import Foundation
-let pid = Int(ProcessInfo.processInfo.environment["PID"]!)!
+let env = ProcessInfo.processInfo.environment
+let pid = Int(env["PID"]!)!
+let width = Double(env["WIDTH"] ?? "")
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-if let window = windows.first(where: { $0[kCGWindowOwnerPID as String] as? Int == pid && $0[kCGWindowLayer as String] as? Int == 0 }) {
-    print(window[kCGWindowNumber as String]!)
+let match = windows.first { window in
+    let bounds = window[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    return window[kCGWindowOwnerPID as String] as? Int == pid && window[kCGWindowLayer as String] as? Int == 0
+        && (width == nil || bounds["Width"] == width)
+}
+if let match, let b = match[kCGWindowBounds as String] as? [String: Double] {
+    print("\(match[kCGWindowNumber as String]!) \(Int(b["X"]!)),\(Int(b["Y"]!)),\(Int(b["Width"]!)),\(Int(b["Height"]!))")
 }
 EOF
 )
@@ -199,13 +217,21 @@ EOF
   done
 }
 
-# One Mac capture: mac_once <route> <appearance> <out>. Sets REASON when it fails.
+# The Settings window's screen area, so a sheet attached to it is in the picture: rect_capture <out.png>
+rect_capture() { screencapture -x -R "$RECT" "$1"; }
+
+# One Mac capture: mac_once <route> <appearance> <out>. Sets REASON when it fails. The settings routes capture the
+# Settings window, which the app opens once Home is up, instead of the main window.
 mac_once() {
   : > "$TMP/app.log"
+  # Own names: sh has no locals, and the main loop's $route must survive this call.
+  launch_route=$1
+  settings_pt=""
+  case $1 in settings) launch_route=settings-general; settings_pt=720 ;; settings-*) settings_pt=720 ;; esac
   # Launch through LaunchServices so the app can become active: an inactive window draws grey controls.
   # macOS refuses when you are typing in another app at that moment; the capture then shows the inactive look.
   app="$PWD/build/Build/Products/Debug/Finlynq.app"
-  open -n -a "$app" --stderr "$TMP/app.log" --env FINLYNQ_FIXTURES=1 --env "FINLYNQ_ROUTE=$1" \
+  open -n -a "$app" --stderr "$TMP/app.log" --env FINLYNQ_FIXTURES=1 --env "FINLYNQ_ROUTE=$launch_route" \
     --env "FINLYNQ_APPEARANCE=$2" --env FINLYNQ_WINDOW=1440x900 --args -ApplePersistenceIgnoreState YES
   pid=""
   for _ in $(seq 20); do
@@ -214,10 +240,16 @@ mac_once() {
   done
   wid=""
   [ -n "$pid" ] && wid=$(window_id "$pid")
+  [ -n "$wid" ] && [ -n "$settings_pt" ] && wid=$(window_id "$pid" "$settings_pt")
+  RECT=${wid#* }
+  wid=${wid%% *}
   if [ -z "$wid" ]; then
     REASON="no Finlynq window found"
   elif ! wait_ready "$TMP/app.log"; then
     REASON="the app never logged FINLYNQ_READY"
+  elif [ -n "$settings_pt" ]; then
+    settle "$3" rect_capture
+    if is_blank "$3"; then REASON="the screenshot is blank"; fi
   else
     settle "$3" screencapture -x -o -l "$wid"
     size=$(sips -g pixelWidth -g pixelHeight "$3" | awk '/pixel/ { printf "%s ", $2 }')
@@ -252,7 +284,9 @@ compare() {
   # shellcheck disable=SC2046 # split "W H" into two arguments
   set -- "$1" "$2" "$3" "$4" $(size_for "$1")
   width=$(sips -g pixelWidth "$3" | awk '/pixelWidth/ { print $2 }')
-  case $1 in iphone) scale=3 ;; ipad|ipadp) scale=2 ;; mac) scale=$((width / 1440)) ;; esac
+  # A Mac capture is the 1440pt main window or the 720pt Settings window, at the screen's scale.
+  case $1 in iphone) scale=3 ;; ipad|ipadp) scale=2 ;; mac) scale=$((width / WINDOW_PT)) ;; esac
+  [ "$scale" -ge 1 ] || scale=1
   app_w=$((width / scale))
   height=$(sips -g pixelHeight "$3" | awk '/pixelHeight/ { print $2 / '"$scale"' }')
   fig=""
@@ -295,6 +329,13 @@ for platform in $PLATFORMS; do
     [ "$platform" = ipadp ] && boot_portrait "$SIM"
   fi
   for route in $ROUTES; do
+    # Mac users reach Categories through the Settings window and never see Apple Pay setup, an iPhone feature.
+    if [ "$platform" = mac ]; then
+      case $route in categories|categories:*|categories-refused:*|applepay)
+        echo "note: skipping mac $route, which has no Mac entry point (see settings-categories)" >&2; continue ;;
+      esac
+    fi
+    case $route in settings|settings-*) WINDOW_PT=720 ;; *) WINDOW_PT=1440 ;; esac
     design=$(design_for "$platform" "$route")
     if [ -n "$design" ]; then
       # shellcheck disable=SC2046 # split "W H" into two arguments

@@ -11,6 +11,9 @@ struct DebtsView: View {
     @State private var selected: Int?
     @Environment(\.presentEditor) private var present
 
+    /// `loan` starts the wide layout on that loan (a Mac link to a loan from another page).
+    init(loan: Int? = nil) { _selected = State(initialValue: loan) }
+
     struct DebtsData {
         let dashboard: Dashboard
         let loans: [Loan]
@@ -47,14 +50,15 @@ struct DebtsView: View {
         .background(Theme.page)
         .navigationTitle("Debts")
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
         #endif
         .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         .task(id: session.revision) { await load() }
         .refreshable { await load() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Add loan", systemImage: "creditcard.badge.plus") { present(.addLoan) }.macTitleAndIcon().help("Add a loan")
+                Button("Add loan".macTitleCase, systemImage: "creditcard.badge.plus") { present(.addLoan) }
+                    .pageActionLabel().help("Add a loan")
             }
         }
     }
@@ -88,7 +92,8 @@ struct DebtsView: View {
 
     private func summaryCard(_ data: DebtsData) -> some View {
         let currency = data.dashboard.displayCurrency
-        let owed = abs(WealthModel.debts(data.dashboard.balances).reduce(0) { $0 + $1.convertedBalance })
+        let debts = WealthModel.debts(data.dashboard.balances)
+        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
         let projection = WealthModel.debtProjection(data.active.map { ($0, data.schedules[$0.id]?.schedule ?? []) }, today: data.today)
         let year = Calendar(identifier: .gregorian).component(.year, from: data.today)
         let monthly = data.active.reduce(0) {
@@ -104,7 +109,7 @@ struct DebtsView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Total owed").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
-                        Text(owed.wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit()
+                        Text(owed).font(.system(size: 36, weight: .bold)).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.6)
                     }
                     Spacer()
@@ -218,6 +223,9 @@ extension DebtsView {
         let current = selected ?? data.active.first?.id
         return HStack(spacing: 0) {
             ScrollView {
+                #if os(iOS)
+                padList(data, current: current)
+                #else
                 VStack(alignment: .leading, spacing: 10) {
                     sideSummary(data)
                     if !data.active.isEmpty {
@@ -237,8 +245,9 @@ extension DebtsView {
                     }
                 }
                 .padding(12)
+                #endif
             }
-            .frame(maxWidth: 300)
+            .frame(maxWidth: Self.listWidth)
             Divider()
             Group {
                 if let current {
@@ -252,15 +261,24 @@ extension DebtsView {
         }
     }
 
+    /// iPadDebts.dc.html draws 340pt cards inside the list's margins. The Mac list is 300pt, which leaves the loan
+    /// pane the 900pt MacLoan needs (`MacDesignWidth.loan`) in a 1440pt window.
+    #if os(iOS)
+    private static let listWidth: CGFloat = 374
+    #else
+    private static let listWidth: CGFloat = 300
+    #endif
+
     private func sideSummary(_ data: DebtsData) -> some View {
         let currency = data.dashboard.displayCurrency
-        let owed = abs(WealthModel.debts(data.dashboard.balances).reduce(0) { $0 + $1.convertedBalance })
+        let debts = WealthModel.debts(data.dashboard.balances)
+        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
         let end = data.active.compactMap { data.facts($0).payoff }.max()
         return VStack(spacing: 12) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Total owed").font(.subheadline).foregroundStyle(Theme.secondary)
-                    Text(owed.wholeMoney(currency)).font(.title2.weight(.bold)).monospacedDigit()
+                    Text(owed).font(.title2.weight(.bold)).monospacedDigit()
                 }
                 Spacer()
                 if let end {
@@ -288,10 +306,11 @@ extension DebtsView {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(loan.displayName).font(.subheadline.weight(.semibold))
                     Text("\(WealthModel.rateText(loan)) \u{00B7} \(WealthModel.paymentLabel(loan, short: true))")
-                        .font(.footnote.weight(.medium)).opacity(0.85)
+                        .font(.footnote.weight(.medium)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.85)
                 }
-                Spacer()
+                Spacer(minLength: 6)
                 Text(WealthModel.remaining(loan).wholeMoney(loan.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .fixedSize()
             }
             ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4)
                 .padding(.leading, 38)
@@ -307,10 +326,12 @@ extension DebtsView {
             IconTile(symbol: "creditcard", size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.name).font(.subheadline.weight(.semibold))
-                if let payment { Text(WealthModel.lastPaidText(payment)).font(.footnote).foregroundStyle(Theme.secondary) }
+                if let payment {
+                    Text(WealthModel.lastPaidText(payment)).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2)
+                }
             }
-            Spacer()
-            Text(abs(card.balance).wholeMoney(card.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
+            Spacer(minLength: 6)
+            Text(abs(card.balance).wholeMoney(card.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize()
         }
         .padding(12)
         .contentShape(Rectangle())
@@ -346,3 +367,106 @@ extension DebtsView {
         }
     }
 }
+
+#if os(iOS)
+/// iPadDebts.dc.html: the list beside the loan pane. Cards for the total, each loan and each credit card, with amounts
+/// in the display currency over the account's own.
+extension DebtsView {
+    private func padList(_ data: DebtsData, current: Int?) -> some View {
+        let display = data.dashboard.displayCurrency
+        return VStack(alignment: .leading, spacing: 10) {
+            Card(padding: 16) { padTotal(data) }
+            if !data.active.isEmpty {
+                padHeader("Loans")
+                ForEach(data.active) { loan in
+                    Button { selected = loan.id } label: { padLoan(loan, data: data, selected: loan.id == current) }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(loan.id == current ? .isSelected : [])
+                }
+            }
+            if !data.cards.isEmpty {
+                padHeader("Credit cards")
+                ForEach(data.cards) { card in
+                    NavigationLink(value: AppRoute.account(card.accountId)) {
+                        padRow(symbol: "creditcard", name: card.name,
+                               lines: [data.cardPayments[card.accountId].map(WealthModel.lastPaidText)].compactMap { $0 },
+                               amounts: [card.convertedBalance.wholeMoney(display),
+                                         card.currency == display ? nil : abs(card.balance).money(card.currency)].compactMap { $0 },
+                               selected: false)
+                        .padding(14)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 8)
+    }
+
+    private func padTotal(_ data: DebtsData) -> some View {
+        let currency = data.dashboard.displayCurrency
+        let debts = WealthModel.debts(data.dashboard.balances)
+        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
+        return HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Total owed").font(.subheadline).foregroundStyle(Theme.secondary)
+                Text(owed).font(.title.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 8)
+            if let end = data.active.compactMap({ data.facts($0).payoff }).max() {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("Debt-free").font(.subheadline).foregroundStyle(Theme.secondary)
+                    Text(end.monthYear).font(.body.weight(.semibold))
+                }
+            }
+        }
+    }
+
+    private func padHeader(_ title: String) -> some View {
+        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 4).padding(.top, 6)
+    }
+
+    /// "5.9% · Jun 2030" over "US$352 a month", so neither wraps in the 340pt card.
+    private func padLoan(_ loan: Loan, data: DebtsData, selected: Bool) -> some View {
+        let display = data.dashboard.displayCurrency
+        let payoff = data.facts(loan).payoff.map(\.monthYear)
+        let monthly = (loan.paymentFrequency ?? "monthly") == "monthly"
+        let payment = monthly ? "\(WealthModel.payment(loan).wholeMoney(loan.currency)) a month"
+            : WealthModel.paymentLabel(loan, short: false)
+        let owed = WealthModel.remaining(loan)
+        return VStack(alignment: .leading, spacing: 10) {
+            padRow(symbol: Self.symbol(loan), name: loan.displayName,
+                   lines: [[WealthModel.rateText(loan), payoff].compactMap { $0 }.joined(separator: " \u{00B7} "), payment],
+                   amounts: [(-owed * WealthModel.displayRate(loan)).wholeMoney(display),
+                             loan.currency == display ? nil : owed.money(loan.currency)].compactMap { $0 },
+                   selected: selected)
+            ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4)
+        }
+        .padding(14)
+        .background(selected ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    /// `amounts` is the display-currency amount, then the account's own when it differs.
+    private func padRow(symbol: String, name: String, lines: [String], amounts: [String], selected: Bool) -> some View {
+        let secondary: Color = selected ? .white.opacity(0.85) : Theme.secondary
+        return HStack(alignment: .top, spacing: 12) {
+            IconTile(symbol: symbol, tint: selected ? .white : Theme.accent,
+                     background: selected ? .white.opacity(0.2) : Theme.accentTint, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.body.weight(.semibold)).foregroundStyle(selected ? .white : Theme.text)
+                ForEach(lines, id: \.self) { Text($0).font(.footnote).foregroundStyle(secondary) }
+            }
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 1) {
+                ForEach(Array(amounts.enumerated()), id: \.offset) { index, text in
+                    Text(text).font(index == 0 ? .body.weight(.semibold) : .footnote)
+                        .foregroundStyle(index == 0 ? (selected ? .white : Theme.text) : secondary)
+                }
+            }
+            .monospacedDigit().fixedSize()
+        }
+    }
+}
+#endif

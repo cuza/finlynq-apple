@@ -2,7 +2,8 @@
 import SwiftUI
 
 /// MacStatement.dc.html: four totals over a table with one column per month (or quarter) and a total column.
-/// The running month's column reads "Nov so far" and its savings rate is left out.
+/// The running month's column reads "Nov so far" and its savings rate is left out. A category's name or total opens its
+/// transactions over the range, and a month's figure opens that month's.
 struct MacStatementTable: View {
     let view: StatementView
     let statement: StatementView.Statement
@@ -27,48 +28,13 @@ struct MacStatementTable: View {
                 if view.isCustom {
                     view.customPickers.frame(maxWidth: 420)
                 }
-                kpis
+                MacStatementTotals(view: view, statement: statement)
                 ScrollView(.horizontal) { table }
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
                 Text("Transfers between your accounts are left out.").foregroundStyle(Theme.secondary)
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
-        }
-    }
-
-    // MARK: Totals
-
-    private var kpis: some View {
-        let income = statement.totalIncome
-        let expenses = statement.totalExpenses
-        let net = income - expenses
-        let rate = StatementModel.savingsRate(income: income, expenses: expenses)
-        let top = statement.income.flatMap(\.lines).max { $0.total < $1.total }
-        let fullMonths = statement.months.filter { $0 != BudgetModel.monthKey(Fixtures.today) }.count
-        return HStack(spacing: 14) {
-            kpi("Income", MoneyText.format(income, currency: currency, signed: true, cents: false), Theme.positive,
-                detail: top.map { "\($0.name) \((income > 0 ? $0.total / income : 0).formatted(.percent.precision(.fractionLength(0))))" })
-            kpi("Expenses", MoneyText.format(-expenses, currency: currency, cents: false), Theme.text,
-                detail: fullMonths > 0 ? "\((expenses / Double(statement.months.count)).wholeMoney(currency)) a month" : nil)
-            kpi("Net savings", MoneyText.format(net, currency: currency, signed: true, cents: false),
-                net >= 0 ? Theme.positive : Theme.negative,
-                detail: "Since \(view.bounds.start.formatted(.dateTime.month(.abbreviated).day()))")
-            kpi("Savings rate", rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "\u{2013}", Theme.text,
-                detail: "Of income saved")
-        }
-    }
-
-    private func kpi(_ label: String, _ value: String, _ color: Color, detail: String?) -> some View {
-        Card(padding: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(label).font(.body.weight(.medium)).foregroundStyle(Theme.secondary)
-                    Spacer()
-                    if let detail { Text(detail).foregroundStyle(Theme.secondary).lineLimit(1) }
-                }
-                Text(value).font(.system(size: 22, weight: .bold)).foregroundStyle(color).monospacedDigit()
-            }
         }
     }
 
@@ -124,11 +90,21 @@ struct MacStatementTable: View {
     }
 
     private func lineRow(_ line: StatementLine) -> some View {
-        row(Text(line.name).padding(.leading, 20), statement.columns.map { Text(number(line.value(in: $0))) },
-            total: Text(number(line.total)).fontWeight(.semibold))
+        row(link(Text(line.name).padding(.leading, 20), view.spendingRoute(line.categoryId)),
+            statement.columns.map { link(Text(number(line.value(in: $0))), view.spendingRoute(line.categoryId, months: $0.months)) },
+            total: link(Text(number(line.total)).fontWeight(.semibold), view.spendingRoute(line.categoryId)))
             .foregroundStyle(Theme.text)
             .frame(height: 29)
             .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder
+    private func link(_ label: some View, _ route: AppRoute?) -> some View {
+        if let route {
+            NavigationLink(value: route) { label.contentShape(Rectangle()) }.buttonStyle(.plain).pointerStyle(.link)
+        } else {
+            label
+        }
     }
 
     private var netRow: some View {

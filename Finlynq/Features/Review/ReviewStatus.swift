@@ -1,7 +1,7 @@
 import Foundation
 import OSLog
 
-/// How many rows wait in Review, for the sidebar and tab-bar badge, Home's attention row and Activity's review bar.
+/// How many bank rows wait in Review, for the sidebar and tab-bar badge, Home's attention row and Activity's review bar.
 /// RootView loads it once per `session.revision` and shares it through the environment, so the queue is fetched once
 /// per change instead of by every screen.
 @Observable
@@ -18,7 +18,9 @@ final class ReviewStatus {
     /// A failed load keeps the previous numbers.
     func load(_ api: APIClient) async {
         do {
-            let rows = try await api.reviewQueue()
+            // Only bank rows, as Review's queue counts them. Rows staged from an import that isn't in the bank ledger
+            // yet show on Review as a Send banner, not as rows, so they aren't counted here.
+            let rows = try await api.reviewQueue().filter { $0.bankId != nil }
             count = rows.count
             suggested = rows.filter { $0.categoryId != nil || $0.category?.isEmpty == false }.count
             accountId = rows.first?.accountId

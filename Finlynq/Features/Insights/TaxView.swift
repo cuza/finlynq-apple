@@ -5,8 +5,9 @@ import SwiftUI
 struct TaxView: View {
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
-    @State private var year = Calendar(identifier: .gregorian).component(.year, from: Fixtures.today)
-    @State private var attempt = 0
+    @Environment(\.layoutColumn) private var column
+    @State var year = Calendar(identifier: .gregorian).component(.year, from: Fixtures.today)
+    @State var attempt = 0
     @State private var exporting: CSVExport?
 
     struct Data {
@@ -15,7 +16,7 @@ struct TaxView: View {
     }
 
     private static let calendar = Calendar(identifier: .gregorian)
-    private var thisYear: Int { Self.calendar.component(.year, from: Fixtures.today) }
+    var thisYear: Int { Self.calendar.component(.year, from: Fixtures.today) }
 
     var body: some View {
         Reloader(id: "\(year)|\(session.revision)|\(attempt)", source: "tax") {
@@ -23,24 +24,29 @@ struct TaxView: View {
             async let gains = optionalLoad("realized gains") { try await session.api.realizedGains(year: year) }
             return await Data(dividends: dividends, gains: gains)
         } content: { data in
+            #if os(macOS)
+            if LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.tax) {
+                MacTax(page: self, data: data)
+            } else {
+                content(data)
+            }
+            #else
             content(data)
+            #endif
         }
         .background(Theme.page)
-        .navigationTitle("Tax time")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
+        .pushedPageTitle("Tax time")
     }
 
     // MARK: Figures
 
     /// The year's currencies, the most used first. Dividends and gains are in each holding's own currency.
-    private func currencies(_ data: Data) -> [String] {
+    func currencies(_ data: Data) -> [String] {
         let codes = (data.dividends?.rows ?? []).map(\.currency) + (data.gains?.rows ?? []).map(\.currency)
         return Dictionary(grouping: codes, by: { $0 }).sorted { $0.value.count > $1.value.count }.map(\.key)
     }
 
-    private func currency(_ data: Data) -> String { currencies(data).first ?? session.currency }
+    func currency(_ data: Data) -> String { currencies(data).first ?? session.currency }
 
     private var yearNote: String {
         if year == thisYear {
@@ -49,7 +55,7 @@ struct TaxView: View {
         return "\(year)."
     }
 
-    private func export(_ data: Data) -> CSVExport {
+    func export(_ data: Data) -> CSVExport {
         var lines = ["Kind,Date,Holding,Account,Quantity,Amount,Currency,Term"]
         for row in data.dividends?.rows ?? [] {
             let kind = row.isWithholding == true ? "Withholding" : row.isReinvested == true ? "Dividend reinvested" : "Dividend"
@@ -69,24 +75,45 @@ struct TaxView: View {
 
     // MARK: Layout
 
+    /// iPadTax: the two cards side by side and the sales in a table under them. The Mac keeps the one column.
+    private var padWide: Bool {
+        #if os(iOS)
+        width == .wide
+        #else
+        false
+        #endif
+    }
+
+    var yearOptions: [(Int, String)] { [(thisYear, String(thisYear)), (thisYear - 1, String(thisYear - 1))] }
+
     private func content(_ data: Data) -> some View {
         let wide = width != .compact
         let codes = currencies(data)
+        let sales = data.gains?.rows.sorted { $0.closeDate < $1.closeDate } ?? []
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                SegmentBar("Tax year", options: [(thisYear, String(thisYear)), (thisYear - 1, String(thisYear - 1))], selection: $year)
+                if !padWide { SegmentBar("Tax year", options: yearOptions, selection: $year) }
                 Text("\(yearNote) Amounts in \(codes.isEmpty ? session.currency : ListFormatter.localizedString(byJoining: codes)).")
                     .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
-                TaxDividendsCard(dividends: data.dividends, year: year, currency: currency(data)) { attempt += 1 }
-                TaxGainsCard(gains: data.gains, currency: currency(data)) { attempt += 1 }
-                Text("Gains use simple average cost basis. Short term means held 365 days or less.")
+                if padWide {
+                    HStack(alignment: .top, spacing: 16) {
+                        TaxDividendsCard(dividends: data.dividends, year: year, currency: currency(data)) { attempt += 1 }
+                        TaxGainsCard(gains: data.gains, currency: currency(data), showsSales: false) { attempt += 1 }
+                    }
+                    if !sales.isEmpty { TaxSalesTable(rows: sales, total: data.gains?.totals.realizedGain ?? 0, currency: currency(data)) }
+                } else {
+                    TaxDividendsCard(dividends: data.dividends, year: year, currency: currency(data)) { attempt += 1 }
+                    TaxGainsCard(gains: data.gains, currency: currency(data)) { attempt += 1 }
+                }
+                Text("Gains use simple average cost basis. Short term means held 365 days or less."
+                    + (padWide ? " Check the figures with your broker's tax slips." : ""))
                     .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
             }
             .padding(.horizontal, wide ? 28 : 20).padding(.bottom, 16)
-            .frame(maxWidth: wide ? 720 : .infinity)
+            .frame(maxWidth: padWide ? 980 : wide ? 720 : .infinity)
             .frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             #if os(iOS)
             if !wide { exportBar(data) }
             #else
@@ -96,11 +123,18 @@ struct TaxView: View {
         #if os(iOS)
         .toolbar {
             // iPadPTax.dc.html: Export CSV sits in the toolbar on wider columns.
+            if padWide {
+                // iPadTax.dc.html: the year picker beside Export CSV.
+                ToolbarItem(placement: .primaryAction) {
+                    SegmentBar("Tax year", options: yearOptions, selection: $year).frame(width: 190)
+                }
+            }
             if wide {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: export(data), preview: SharePreview("Finlynq tax \(String(year)).csv")) {
                         Label("Export CSV", systemImage: "square.and.arrow.up")
                     }
+                    .pageActionLabel()
                 }
             }
         }
@@ -130,8 +164,9 @@ struct TaxView: View {
                 ShareLink(item: export(data), preview: SharePreview("Finlynq tax \(String(year)).csv")) { label }
                 #endif
             }
-            .frame(maxWidth: 680)
+            .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 20).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.page)
     }
@@ -318,6 +353,8 @@ private struct TaxDividendsCard: View {
 private struct TaxGainsCard: View {
     let gains: RealizedGains?
     let currency: String
+    /// Off in iPad landscape, where TaxSalesTable lists the sales under the card.
+    var showsSales = true
     let retry: () -> Void
     @Environment(\.layoutWidth) private var width
 
@@ -334,13 +371,11 @@ private struct TaxGainsCard: View {
         }
     }
 
-    private func isLong(_ row: RealizedGains.Row) -> Bool { row.term == "long" || (row.daysHeld ?? 0) > 365 }
-
     @ViewBuilder
     private func content(_ gains: RealizedGains) -> some View {
         let rows = gains.rows.sorted { $0.closeDate < $1.closeDate }
-        let long = rows.filter(isLong).reduce(0) { $0 + $1.realizedGain }
-        let short = rows.filter { !isLong($0) }.reduce(0) { $0 + $1.realizedGain }
+        let long = rows.filter(\.isLong).reduce(0) { $0 + $1.realizedGain }
+        let short = rows.filter { !$0.isLong }.reduce(0) { $0 + $1.realizedGain }
         let sales = "\(rows.count) \(rows.count == 1 ? "sale" : "sales")"
         let total = Text(MoneyText.format(gains.totals.realizedGain, currency: currency, signed: true))
             .font(.system(size: width == .compact ? 26 : 34, weight: .bold))
@@ -374,9 +409,11 @@ private struct TaxGainsCard: View {
                     split("Long term", long, Theme.accent)
                     split("Short term", short, Theme.spendBar)
                 }
-                Divider()
-                Text("Sales").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
-                DividedRows(items: rows) { row in sale(row) }
+                if showsSales {
+                    Divider()
+                    Text("Sales").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+                    DividedRows(items: rows) { row in sale(row) }
+                }
             }
         }
     }
@@ -399,7 +436,7 @@ private struct TaxGainsCard: View {
     }
 
     private func sale(_ row: RealizedGains.Row) -> some View {
-        let long = isLong(row)
+        let long = row.isLong
         let name = row.holdingName ?? "Holding"
         let quantity = row.qtyClosed.formatted(.number.precision(.fractionLength(0...4)))
         let sold = APIDate.parse(row.closeDate).map { "Sold " + $0.formatted(.dateTime.month(.abbreviated).day()) }
@@ -407,13 +444,14 @@ private struct TaxGainsCard: View {
             SymbolTile(symbol: name, tint: long ? Theme.invest : Theme.warning, background: long ? Theme.investTint : Theme.warningTint)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("\(name) \u{00B7} \(quantity) shares").font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                         .lineLimit(1).minimumScaleFactor(0.85)
                     Chip(text: long ? "Long" : "Short", tint: long ? Theme.accent : Theme.warning,
                          background: long ? Theme.accentTint : Theme.warningTint)
                         .fixedSize()
                 }
-                Text([sold, held(row.daysHeld)].compactMap { $0 }.joined(separator: " \u{00B7} "))
+                // The share count sits with the sale date, so the name keeps its line beside the chip.
+                Text(["\(quantity) shares", sold, held(row.daysHeld)].compactMap { $0 }.joined(separator: " \u{00B7} "))
                     .font(.footnote).foregroundStyle(Theme.secondary)
             }
             Spacer(minLength: 4)

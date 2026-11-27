@@ -47,7 +47,7 @@ struct LoanScheduleList: View {
             Card(padding: 16) {
                 VStack(alignment: .leading, spacing: 0) {
                     if !split.paid.isEmpty && !showEarlier {
-                        Button("\(split.paid.count) earlier payments \u{00B7} Show") { showEarlier = true }
+                        Button("^[\(split.paid.count) earlier payment](inflect: true) \u{00B7} Show") { showEarlier = true }
                             .font(.subheadline).foregroundStyle(Theme.accent).padding(.bottom, 8)
                     }
                     ForEach((showEarlier ? split.paid : []) + [split.next].compactMap { $0 } + split.rest) { row in
@@ -95,10 +95,12 @@ struct LoanScheduleList: View {
 /// The What-if tab (LoanPlan.dc.html): a slider and presets for an extra monthly payment, the new payoff date and
 /// interest saved, and the balance with and without the extra. With `apply` it is one card that ends in the button
 /// that saves the extra payment (iPadPLoan.dc.html); without it, three cards over the page's bottom button.
+/// Without `chart` the balance chart is left out, for iPad landscape, which shows it in its own card.
 struct LoanWhatIf: View {
     let data: LoanView.LoanData
     @Binding var extra: Double
     var apply: (() -> Void)?
+    var chart = true
 
     var body: some View {
         if !data.supportsWhatIf {
@@ -114,7 +116,7 @@ struct LoanWhatIf: View {
                     Divider()
                     if let result = WealthModel.whatIf(data.loan, extra: extra, today: data.today) {
                         outcome(result, payoff: data.facts.payoff)
-                        balanceComparison
+                        if chart { LoanBalanceChart(data: data, extra: extra) }
                         Button(action: apply) {
                             Text("Pay \(extra.wholeMoney(data.currency)) extra each month").font(.headline).foregroundStyle(Theme.accent)
                                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -131,7 +133,7 @@ struct LoanWhatIf: View {
             Card(padding: 16) { controls }
             if let result = WealthModel.whatIf(data.loan, extra: extra, today: data.today) {
                 Card(padding: 16) { outcome(result, payoff: data.facts.payoff) }
-                Card(padding: 16) { balanceComparison }
+                Card(padding: 16) { LoanBalanceChart(data: data, extra: extra, footnote: true) }
             } else {
                 Card(padding: 16) { neverPaysOff }
             }
@@ -175,8 +177,16 @@ struct LoanWhatIf: View {
             }
         }
     }
+}
 
-    private var balanceComparison: some View {
+/// The loan's balance with the extra payment and, dashed, without it.
+struct LoanBalanceChart: View {
+    let data: LoanView.LoanData
+    let extra: Double
+    /// "43 payments, each with US$200 extra" under the chart.
+    var footnote = false
+
+    var body: some View {
         let base = WealthModel.plan(data.loan, today: data.today)
         let faster = WealthModel.plan(data.loan, today: data.today, extra: extra)
         let currency = data.currency
@@ -195,7 +205,7 @@ struct LoanWhatIf: View {
                 resting: .none
             )
             .accessibilityLabel("Balance with and without the extra payment")
-            if apply == nil {
+            if footnote {
                 Text("\(faster.count) payments, each with \(extra.wholeMoney(currency)) extra").font(.footnote)
                     .foregroundStyle(Theme.secondary)
             }
@@ -408,7 +418,7 @@ struct LoanMacDetail: View {
                 Divider()
                 if hidden > 0, let first = split.paid.first, let last = split.paid.dropLast(shownPaid.count).last {
                     HStack(spacing: 8) {
-                        Text("\(hidden) earlier payments, \(monthYear(first.date)) to \(monthYear(last.date))")
+                        Text("^[\(hidden) earlier payment](inflect: true), \(monthYear(first.date)) to \(monthYear(last.date))")
                             .foregroundStyle(Theme.secondary)
                         Button("Show") { showEarlier = true }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
                     }

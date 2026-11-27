@@ -46,7 +46,7 @@ struct MacCurrencies: View {
                     Text("As quoted").tag(false)
                     Text("Inverted").tag(true)
                 }
-                .labelsHidden().frame(width: 200)
+                .labelsHidden().fixedSize().frame(width: 200, alignment: .leading)
                 .disabled(inverted == nil || session.isDemo)
                 MacNote("Custom rates are on the web.")
             }

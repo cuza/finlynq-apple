@@ -67,13 +67,7 @@ struct SignInView: View {
 
     private var logo: some View {
         VStack(spacing: 12) {
-            FinlynqMark()
-                .stroke(.white, style: StrokeStyle(lineWidth: 2.2 * 40 / 24, lineCap: .round, lineJoin: .round))
-                .frame(width: 40, height: 40)
-                .frame(width: 76, height: 76)
-                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .shadow(color: Theme.accent.opacity(0.3), radius: 12, y: 10)
-                .accessibilityHidden(true)
+            AppIconImage().accessibilityHidden(true)
             Text("Finlynq").font(.largeTitle.weight(.bold)).foregroundStyle(Theme.text)
             Text(tagline).font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
@@ -100,7 +94,9 @@ struct SignInView: View {
                 }
             } else {
                 field(mode == .register ? "Username" : "Email or username") {
-                    TextField("", text: $username).textContentType(.username).plainEntry()
+                    // The name is what password managers read to fill the field; the prompt keeps it blank.
+                    TextField(mode == .register ? "Username" : "Email or username", text: $username, prompt: Text(""))
+                        .textContentType(.username).plainEntry()
                 }
                 if mode == .register {
                     Divider()
@@ -113,7 +109,8 @@ struct SignInView: View {
                 }
                 Divider()
                 field("Password") {
-                    SecureField("", text: $password).textContentType(mode == .register ? .newPassword : .password)
+                    SecureField("Password", text: $password, prompt: Text(""))
+                        .textContentType(mode == .register ? .newPassword : .password)
                 }
                 if selfHosted {
                     Divider()
@@ -148,11 +145,9 @@ struct SignInView: View {
                 if busy { ProgressView().tint(.white) }
                 Text(needsCode ? "Verify" : mode == .register ? "Create account" : "Sign in")
             }
-            .font(.body.weight(.semibold)).foregroundStyle(.white)
-            .frame(maxWidth: .infinity).frame(height: 52)
-            .background(Theme.accent.opacity(canSubmit || busy ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .font(.body.weight(.semibold))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PrimaryButtonStyle(busy: busy))
         .disabled(!canSubmit)
         .accessibilityIdentifier("signInButton")
     }
@@ -235,22 +230,27 @@ struct SignInView: View {
     }
 }
 
-/// The Finlynq mark from SignIn.dc.html: three bars on a baseline under a rising line, on a 24-point grid.
-nonisolated struct FinlynqMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) / 24
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * scale, y: rect.minY + y * scale) }
-        var path = Path()
-        for (x, top) in [(4.0, 11.0), (10, 5), (16, 14)] {
-            path.move(to: point(x, 20))
-            path.addLine(to: point(x, top))
+/// The app's own icon, so sign-in matches the Home Screen, the Dock and Finder.
+struct AppIconImage: View {
+    var body: some View {
+        #if os(macOS)
+        Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 96, height: 96)
+        #else
+        if let image = Self.icon {
+            Image(uiImage: image).resizable().frame(width: 76, height: 76)
+                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
         }
-        path.move(to: point(2, 20))
-        path.addLine(to: point(22, 20))
-        path.move(to: point(3, 9))
-        path.addLines([point(3, 9), point(9, 4), point(15, 10), point(21, 5)])
-        return path
+        #endif
     }
+
+    #if os(iOS)
+    /// The largest icon file the Info.plist lists; iOS has no direct API for an app's own icon.
+    private static let icon: UIImage? = {
+        let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+        return (primary?["CFBundleIconFiles"] as? [String])?.last.flatMap { UIImage(named: $0) }
+    }()
+    #endif
 }
 
 private extension View {

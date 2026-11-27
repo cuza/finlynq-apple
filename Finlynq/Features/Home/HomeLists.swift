@@ -303,7 +303,7 @@ struct RecentCard: View {
     private func row(_ transaction: Transaction) -> some View {
         let icon = Icons.transaction(transaction)
         let category = transaction.categoryName ?? "Needs a category"
-        let detail = [category, layout == .pad ? transaction.account : nil, portrait ? dayText(transaction) : nil]
+        let detail = [category, transaction.account, portrait ? dayText(transaction) : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
         return HStack(spacing: 12) {
             IconTile(symbol: icon.0, tint: icon.1, background: icon.1.opacity(0.15), size: layout == .phone ? 34 : 36)
@@ -316,7 +316,7 @@ struct RecentCard: View {
             if layout == .pad && !portrait {
                 Text(dayText(transaction)).font(layout.rowDetail).foregroundStyle(Theme.secondary).frame(width: 52, alignment: .trailing)
             }
-            MoneyText(amount: transaction.amount, currency: transaction.currency).font(layout.rowTitle).fixedSize()
+            RowAmount(amount: transaction.amount, currency: transaction.currency, font: layout.rowTitle)
                 .frame(minWidth: layout == .pad ? 84 : nil, alignment: .trailing)
         }
         .padding(.vertical, 10)

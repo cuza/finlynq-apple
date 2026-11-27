@@ -6,3 +6,4 @@ xcuserdata/
 .DS_Store
 screens/
 Config/Local.xcconfig
+build-device/

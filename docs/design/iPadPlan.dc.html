@@ -55,10 +55,10 @@ a{color:#2F5BEA}a:hover{color:#1E3FB0}
 
   <main style="flex: 1; min-width: 0; box-sizing: border-box; padding-top: 30px; display: flex; flex-direction: column; gap: 16px">
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 28px">
-      <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em">Plan</h1>
-      <a href="iPadAdd.dc.html" aria-label="Add" style="width: 44px; height: 44px; border-radius: 22px; background: #2F5BEA; color: #FFFFFF; display: flex; align-items: center; justify-content: center; text-decoration: none">
+      <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em">Budget</h1>
+      <div style="display: flex; align-items: center; gap: 10px"><a href="#" style="flex: none; height: 44px; padding: 0 18px 0 18px; border-radius: 22px; display: flex; align-items: center; gap: 6px; font: 500 16px Inter, sans-serif; white-space: nowrap; text-decoration: none; color: #2F5BEA; background: #FFFFFF; box-shadow: 0 1px 3px rgba(17,19,24,0.10)">Fill from average</a><a href="iPadAdd.dc.html" aria-label="Add a transaction" style="width: 44px; height: 44px; border-radius: 22px; background: #2F5BEA; color: #FFFFFF; display: flex; align-items: center; justify-content: center; text-decoration: none">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-      </a>
+      </a></div>
     </div>
 
     <div style="flex: 1; min-height: 0; display: flex">
@@ -70,16 +70,11 @@ a{color:#2F5BEA}a:hover{color:#1E3FB0}
             <span style="font-size: 14px; font-weight: 600">November</span>
             <button aria-label="Next month" style="width: 32px; height: 32px; border: none; background: transparent; color: #111318; display: flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
           </div>
-          <div style="flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; background: #E4E6EA; padding: 3px; border-radius: 11px">
-            <button aria-pressed="true" style="border: none; background: #FFFFFF; font: 600 14px Inter, sans-serif; color: #111318; padding: 8px 0; border-radius: 9px; box-shadow: 0 1px 2px rgba(17,19,24,0.1)">Budget</button>
-            <a href="#" style="text-align: center; text-decoration: none; font: 500 14px Inter, sans-serif; color: #4A505B; padding: 8px 0; border-radius: 9px">Bills</a>
-            <a href="#" style="text-align: center; text-decoration: none; font: 500 14px Inter, sans-serif; color: #4A505B; padding: 8px 0; border-radius: 9px">Goals</a>
-          </div>
         </div>
 
         <div style="flex: none; background: #FFFFFF; border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
           <div style="font-size: 13px; font-weight: 500; color: #5F6672">Left to spend</div>
-          <div style="display: flex; align-items: baseline; justify-content: space-between">
+          <div style="display: flex; flex-direction: column; gap: 4px">
             <div style="font-size: 36px; font-weight: 700; letter-spacing: -0.03em; line-height: 1">$1,282</div>
             <div style="font-size: 13px; color: #5F6672">$3,218 of $4,500 spent</div>
           </div>
@@ -264,6 +259,7 @@ a{color:#2F5BEA}a:hover{color:#1E3FB0}
       </section>
     </div>
   </main>
+  <div role="menu" aria-label="Dining budget" style="position: absolute; right: 28px; top: 140px; width: 260px; background: rgba(255,255,255,0.97); border-radius: 16px; box-shadow: 0 0 0 0.5px rgba(17,19,24,0.1), 0 16px 40px rgba(17,19,24,0.18); padding: 6px 0; z-index: 40"><div role="menuitem" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 46px; padding: 0 16px; font-size: 16px; color: #111318; "><span>Use 3-month average<span style="display: block; font-size: 12px; color: #5F6672">$402 a month</span></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M17 2l4 4-4 4"></path><path d="M3 11V9a3 3 0 0 1 3-3h15"></path><path d="M7 22l-4-4 4-4"></path><path d="M21 13v2a3 3 0 0 1-3 3H3"></path></svg></div><div role="menuitem" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 46px; padding: 0 16px; font-size: 16px; color: #B42318; border-top: 6px solid #F2F3F5; "><span>Clear budget<span style="display: block; font-size: 12px; color: #5F6672">Dining stays tracked</span></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B42318" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"></path></svg></div></div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1194,"height":834}}'>

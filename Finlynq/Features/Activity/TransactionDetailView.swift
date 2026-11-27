@@ -94,15 +94,16 @@ struct TransactionDetailView: View {
             .padding(.horizontal, layout == .page ? 20 : compact ? 18 : 0)
             .padding(.leading, layout == .pane ? 24 : 0).padding(.trailing, layout == .pane ? 28 : 0)
             .padding(.top, compact ? 18 : 4).padding(.bottom, compact ? 16 : 28)
-            .frame(maxWidth: embedded ? .infinity : 680)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: embedded ? .infinity : 680, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         // MacActivity.dc.html pins Delete to the bottom of the inspector.
         .safeAreaInset(edge: .bottom) {
             if compact { footer.frame(maxWidth: embedded ? .infinity : 644).padding(.horizontal, 18).padding(.vertical, 12)
                     .frame(maxWidth: .infinity).background(surface) }
         }
-        .background(surface)
+        // In Activity's inspector the grey stops at the toolbar; a pushed page fills behind its bar.
+        .background(surface, ignoresSafeAreaEdges: compact && embedded ? [] : .all)
         .modifier(PageChrome(title: layout == .page ? transaction.title : nil, dirty: dirty, saving: saving) {
             Task { await save() }
         })
@@ -167,14 +168,18 @@ struct TransactionDetailView: View {
                 stackedHeader(title: transaction.title)
             }
         case .inspector:
-            HStack(spacing: 10) {
+            // The name shares its line with the amount and wraps to a second line before it gets cut; the kind and
+            // date get the full width under both.
+            HStack(alignment: .top, spacing: 10) {
                 IconTile(symbol: icon.0, tint: icon.1, background: icon.1.opacity(0.15), size: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(transaction.title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(transaction.title).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text).lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        amountText.font(.system(size: 20, weight: .bold)).monospacedDigit().lineLimit(1).fixedSize()
+                    }
                     Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                Spacer(minLength: 8)
-                amountText.font(.system(size: 20, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             }
         }
     }
@@ -213,8 +218,12 @@ struct TransactionDetailView: View {
                             ForEach(session.categories) { Text($0.displayName).tag(Int?.some($0.id)) }
                         }
                     } label: {
-                        Text(categoryText).foregroundStyle(categoryId == nil && drafts.count < 2 ? Theme.warning : Theme.text)
-                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        HStack(spacing: 4) {
+                            Text(categoryText).foregroundStyle(categoryId == nil && drafts.count < 2 ? Theme.warning : Theme.text)
+                                .lineLimit(1)
+                            editHint("chevron.up.chevron.down")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
                     .plainMenu()
                 } else {
@@ -232,8 +241,11 @@ struct TransactionDetailView: View {
                             }
                         }
                     } label: {
-                        Text(accountText).foregroundStyle(Theme.text).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        HStack(spacing: 4) {
+                            Text(accountText).foregroundStyle(Theme.text).lineLimit(1)
+                            editHint("chevron.up.chevron.down")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
                     .plainMenu()
                 } else {
@@ -244,11 +256,11 @@ struct TransactionDetailView: View {
             field("Date") {
                 let text = Text(date.formatted(.dateTime.month(.abbreviated).day().year())).foregroundStyle(Theme.text)
                 if transaction.isSimple {
-                    // The design shows the date as plain text; a nearly clear picker on top takes the taps.
-                    text.frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(alignment: .leading) {
-                            DatePicker("Date", selection: $date, displayedComponents: .date).labelsHidden().opacity(0.011)
-                        }
+                    // The design shows the date as plain text; a tap opens the calendar in a popover.
+                    AddDateButton(date: $date) {
+                        HStack(spacing: 4) { text; editHint("calendar") }
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }
                 } else {
                     text
                 }
@@ -261,6 +273,15 @@ struct TransactionDetailView: View {
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 2 : 0)
         .modifier(DetailCard(radius: radius, bordered: compact))
+    }
+
+    /// The Mac shows a small symbol after a field that opens a menu or calendar, as a popup button does. iOS rows read as
+    /// tappable without it.
+    @ViewBuilder
+    private func editHint(_ symbol: String) -> some View {
+        #if os(macOS)
+        Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+        #endif
     }
 
     private var categoryText: String {

@@ -43,9 +43,15 @@ struct FinlynqApp: App {
             #endif
         }
         #if os(macOS)
-        .defaultSize(width: 1100, height: 720)
+        // The Mac boards' size, wide enough for Activity's table beside the inspector.
+        .defaultSize(width: 1440, height: 900)
         // The window's minimum is RootView's minimum frame, not its screens' ideal sizes.
         .windowResizability(.contentMinSize)
+        // View > Show Inspector and Control-Command-I for Activity's inspector.
+        .commands {
+            InspectorCommands()
+            ShellCommands()
+        }
         #endif
 
         #if os(macOS)
@@ -53,6 +59,10 @@ struct FinlynqApp: App {
             MacSettingsView()
                 .environment(session)
                 .tint(Theme.accent)
+                #if DEBUG
+                // FINLYNQ_APPEARANCE, so the screenshot script's dark captures of this window are dark.
+                .preferredColorScheme(DebugRoute.colorScheme)
+                #endif
         }
         #endif
     }

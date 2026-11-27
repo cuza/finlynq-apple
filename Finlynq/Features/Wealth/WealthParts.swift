@@ -109,8 +109,10 @@ struct Figure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).font(.footnote).foregroundStyle(Theme.secondary)
+            // Shrinks only for width. A short height proposal from the iPad loan column's layout scaled the
+            // figures to 70%, under their labels.
             Text(value).font(.system(size: size, weight: .bold)).monospacedDigit().foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
             if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -167,7 +167,7 @@ struct SetupView: View {
         case .currency: Text("Totals, budgets and reports use it. You can change it later in Settings.")
         case .accounts:
             Text("""
-            Start with the ones you use most. You can add more later. Amounts in \(session.currency). \
+            Start with the ones you use most. You can add more later. Totals in \(session.currency). \
             **[Change](finlynq-setup://currency)**
             """)
         case .importData: Text("Import a statement from your bank, or look around with sample data first.")
@@ -247,7 +247,9 @@ struct SetupView: View {
                      background: account.type == "L" ? Theme.warningTint : Theme.accentTint, size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                Text([account.group, account.currency].filter { !$0.isEmpty }.joined(separator: " · "))
+                // Sentence case, as Debts and Wealth title the groups ("Credit cards", not the server's "Credit Cards").
+                Text([String(account.group.prefix(1)) + account.group.dropFirst().lowercased(), account.currency].filter { !$0.isEmpty }
+                    .joined(separator: " · "))
                     .font(.footnote).foregroundStyle(Theme.secondary)
             }
             Spacer()

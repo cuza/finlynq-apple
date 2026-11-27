@@ -190,12 +190,14 @@ private struct TimeSeriesPlot: View, Equatable {
         case .automatic(let count):
             AxisMarks(values: .automatic(desiredCount: count)) { _ in AxisValueLabel() }
         case .months(let count):
-            AxisMarks(values: .automatic(desiredCount: count)) { _ in
+            AxisMarks(values: TimeSeriesChart.monthTicks(points.first?.day, points.last?.day, about: count)) { _ in
                 AxisValueLabel(format: .dateTime.month(.abbreviated)).foregroundStyle(Theme.secondary)
             }
         case .monthsAndYears:
-            AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                AxisValueLabel {
+            // The last label hangs left of its tick: centred on a tick near the right edge, Charts dropped it, and
+            // a May to November axis ended at Sep.
+            AxisMarks(values: TimeSeriesChart.monthTicks(points.first?.day, points.last?.day, about: 4)) { value in
+                AxisValueLabel(anchor: value.index == value.count - 1 ? .topTrailing : .top) {
                     if let date = value.as(Date.self) { Text(Self.monthOrYear(date)) }
                 }
                 .font(.footnote).foregroundStyle(Theme.secondary)
@@ -229,6 +231,16 @@ private struct TimeSeriesPlot: View, Equatable {
     private static func monthOrYear(_ date: Date) -> String {
         Calendar(identifier: .gregorian).component(.month, from: date) == 1
             ? date.formatted(.dateTime.year()) : date.formatted(.dateTime.month(.abbreviated))
+    }
+}
+
+extension TimeSeriesChart {
+    /// Ticks on the first of every month, or every few months for about `count` of them. Automatic ticks fall on
+    /// half months when the range has fewer months than `count`, which labels each month twice (May, May, Jun).
+    static func monthTicks(_ first: Date?, _ last: Date?, about count: Int) -> AxisMarkValues {
+        guard let first, let last else { return .stride(by: .month) }
+        let months = Calendar(identifier: .gregorian).dateComponents([.month], from: first, to: last).month ?? 0
+        return .stride(by: .month, count: max(1, Int((Double(months) / Double(max(count, 1))).rounded(.up))))
     }
 }
 

@@ -64,32 +64,47 @@ nonisolated enum NetWorthModel {
     }
 }
 
-/// Net worth over time (NetWorth.dc.html; iPad and Mac center the same layout): today's value and its change,
-/// the chart, assets and debts, each account group's effect, and the change month by month.
+/// Net worth over time (NetWorth.dc.html; iPad portrait and a narrow Mac window center the same layout): today's value
+/// and its change, the chart, assets and debts, each account group's effect, and the change month by month. A wide Mac
+/// window gets MacNetWorth.dc.html and a `.wide` iOS column iPadNetWorth.dc.html, both drawn by MacNetWorth.
 struct NetWorthView: View {
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
-    @State private var period = "1y"
+    @Environment(\.layoutColumn) private var column
+    @State var period = "1y"
+    /// The page's content width on iOS, measured, for the iPhone Duo's open display in portrait.
+    @State private var contentWidth: CGFloat?
 
-    private var currency: String { session.currency }
-    private var liabilities: Set<Int> { Set(session.accounts.filter { $0.type == "L" }.map(\.id)) }
+    var currency: String { session.currency }
+    var accounts: [Account] { session.accounts }
+    var liabilities: Set<Int> { Set(session.accounts.filter { $0.type == "L" }.map(\.id)) }
 
     var body: some View {
         Reloader(id: "\(period)|\(session.revision)", source: "net worth") {
             try await session.api.netWorthHistory(period: period)
         } content: { history in
-            content(history.series)
+            if usesWideLayout {
+                MacNetWorth(page: self, series: history.series)
+            } else {
+                content(history.series)
+            }
         }
         .background(Theme.page)
         .onChange(of: width, initial: true) { period = Self.period(period, compact: width == .compact) }
-        .navigationTitle("Net worth")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .pushedPageTitle("Net worth")
+    }
+
+    /// MacNetWorth.dc.html in a wide Mac window, iPadNetWorth.dc.html in a `.wide` column on iOS.
+    private var usesWideLayout: Bool {
+        #if os(macOS)
+        LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.netWorth)
+        #else
+        width == .wide
         #endif
     }
 
     /// "in 1 year" on iPhone (NetWorth.dc.html), "past year" on wider columns (iPadPNetWorth.dc.html).
-    private var periodText: String {
+    var periodText: String {
         let past = width != .compact
         return switch period {
         case "1m": past ? "past month" : "in 1 month"
@@ -98,6 +113,9 @@ struct NetWorthView: View {
         default: "all time"
         }
     }
+
+    /// `periodText`, or "since May 2026" when the history is younger than the period.
+    func spanText(_ series: [NetWorthHistory.Point]) -> String { HomeModel.sinceLabel(series, period: period) ?? periodText }
 
     /// iPhone has no 1M chip, so a 1M period picked on a wider column falls back to 6M.
     static func period(_ period: String, compact: Bool) -> String { compact && period == "1m" ? "6m" : period }
@@ -120,14 +138,53 @@ struct NetWorthView: View {
                     EmptyState(title: "No history yet", message: "Net worth history appears after your first balances.",
                                symbol: "chart.xyaxis.line")
                 } else {
-                    summaryCard(series)
+                    // DuoInnerNetWorth.dc.html puts the figures beside the chart. Its two lists stay stacked: side by
+                    // side, a 300pt card wraps seven-figure amounts.
+                    if split { splitSummary(series) } else { summaryCard(series) }
                     groupsSection(series)
                     monthsSection(series)
                 }
             }
             .padding(.horizontal, wide ? 28 : 20).padding(.bottom, 24)
-            .frame(maxWidth: wide ? 720 : .infinity)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: wide ? 720 : .infinity, alignment: .leading)
+            #if os(iOS)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            #endif
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// A `.medium` column at least 600pt wide inside its margins: the iPhone Duo's open display in portrait (613pt).
+    /// iPad portrait beside the sidebar (about 500pt) keeps one column. Only iOS measures, so a Mac window never splits.
+    private var split: Bool { width == .medium && (contentWidth ?? 0) >= 600 }
+
+    private func splitSummary(_ series: [NetWorthHistory.Point]) -> some View {
+        let last = series[series.count - 1]
+        let now = NetWorthModel.split(last, liabilities: liabilities)
+        let then = NetWorthModel.split(series[0], liabilities: liabilities)
+        let paid = then.debts - now.debts
+        return Card(padding: 18) {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Today").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
+                    HeadlineMoney(amount: last.value, currency: currency, size: 36)
+                    if let change = HomeModel.change(series) {
+                        let text = HomeModel.signedChange(change.amount, percent: change.percent, currency: currency)
+                        ChangePill(text: text + " " + spanText(series), isUp: change.amount >= 0)
+                    }
+                    Divider()
+                    figure("Assets", Theme.accent, now.assets.wholeMoney(currency),
+                           detail: HomeModel.signedChange(now.assets - then.assets, percent: nil, currency: currency),
+                           color: now.assets >= then.assets ? Theme.positive : Theme.negative)
+                    figure("Debts", Theme.spendBar, now.debts.wholeMoney(currency),
+                           detail: paid >= 0 ? "\(paid.wholeMoney(currency)) paid down" : "\((-paid).wholeMoney(currency)) more owed",
+                           color: paid >= 0 ? Theme.positive : Theme.negative)
+                }
+                .frame(maxWidth: 250, alignment: .leading)
+                TimeSeriesChart(points: series.map { ValuePoint(day: $0.day, value: $0.value) }, height: 250, xAxis: .months(5),
+                                yAxis: .leading(4), currency: currency, smooth: true, fillOpacity: 0.08)
+                    .accessibilityLabel("Net worth over time")
+            }
         }
     }
 
@@ -138,7 +195,8 @@ struct NetWorthView: View {
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 let change = HomeModel.change(series).map { change in
-                    ChangePill(text: HomeModel.signedChange(change.amount, percent: change.percent, currency: currency) + " " + periodText,
+                    ChangePill(text: HomeModel.signedChange(change.amount, percent: change.percent, currency: currency) + " "
+                                + spanText(series),
                                isUp: change.amount >= 0)
                 }
                 HStack {
@@ -204,20 +262,20 @@ struct NetWorthView: View {
                     }
                     rows()
                 }
+                // Side by side (iPadNetWorth.dc.html), the shorter card grows to the taller one's height.
+                .frame(maxHeight: .infinity, alignment: .top)
             }
         }
     }
 
-    private func groupsSection(_ series: [NetWorthHistory.Point]) -> some View {
+    func groupsSection(_ series: [NetWorthHistory.Point]) -> some View {
         let groups = NetWorthModel.groups(series, accounts: session.accounts)
-        return section("By account group", "Effect on net worth") {
+        // iPadNetWorth.dc.html heads the column with the period the pills cover.
+        let detail = !usesWideLayout ? "Effect on net worth" : period == "all" ? "Change over all time" : "Change in the \(periodText)"
+        return section("By account group", detail) {
             DividedRows(items: groups) { group in
                 HStack(spacing: 14) {
-                    let symbol = Icons.account(group: group.name, isLiability: group.isLiability,
-                                               isInvestment: group.name.lowercased().contains("invest"))
-                    let invest = group.name.lowercased().contains("invest")
-                    let tint = group.isLiability ? Theme.spendBar : invest ? Theme.invest : Theme.accent
-                    IconTile(symbol: symbol, tint: tint, background: tint.opacity(0.14), size: 34)
+                    groupIcon(group, size: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                         Text(group.accounts.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -235,10 +293,17 @@ struct NetWorthView: View {
         }
     }
 
-    private func monthsSection(_ series: [NetWorthHistory.Point]) -> some View {
+    func groupIcon(_ group: NetWorthModel.Group, size: CGFloat) -> some View {
+        let invest = group.name.lowercased().contains("invest")
+        let symbol = Icons.account(group: group.name, isLiability: group.isLiability, isInvestment: invest)
+        let tint = group.isLiability ? Theme.spendBar : invest ? Theme.invest : Theme.accent
+        return IconTile(symbol: symbol, tint: tint, background: tint.opacity(0.14), size: size)
+    }
+
+    func monthsSection(_ series: [NetWorthHistory.Point]) -> some View {
         let months = NetWorthModel.months(series, liabilities: liabilities, count: 6)
         let current = BudgetModel.monthKey(Fixtures.today)
-        return section("Month by month") {
+        return section("Month by month", usesWideLayout ? "Change in net worth" : nil) {
             DividedRows(items: months) { month in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -283,9 +348,10 @@ struct NetWorthOverview: View {
                     layout {
                         Text(dashboard.netWorth.wholeMoney(currency)).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text)
                             .monospacedDigit().fixedSize()
-                        if let change = HomeModel.change(history?.series ?? []) {
+                        if let series = history?.series, let change = HomeModel.change(series) {
                             let text = HomeModel.signedChange(change.amount, percent: change.percent, currency: currency)
-                            ChangePill(text: text + " in 1 year", isUp: change.amount >= 0)
+                            let span = HomeModel.sinceLabel(series, period: "1y") ?? "in 1 year"
+                            ChangePill(text: text + " " + span, isUp: change.amount >= 0)
                         }
                         Text("Assets \(split.assets.wholeMoney(currency)) \u{00B7} Debts \(abs(split.debts).wholeMoney(currency))")
                             .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit()

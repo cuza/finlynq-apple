@@ -2,32 +2,38 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Mac Activity (MacActivity.dc.html): review banner, a table with a checkbox column for bulk actions, a dark
-/// bulk bar while rows are checked, a footer with totals, and an inspector for the current row.
-/// The checked set and the inspected row are separate, like Mail's selection and reading pane. The inspected row is
-/// the store's selection, so a narrower window's list shows the same transaction.
+/// Mac Activity (MacActivity.dc.html, MacCalendar.dc.html): the review banner, a bar with the month and filters, the
+/// table or the month calendar, and a footer with totals. Rows select natively: Command-click adds or removes a row,
+/// Shift-click selects a range. One selected row shows in the window's inspector; several turn the inspector into the
+/// bulk editor. The single row is also the store's `selected`, so a narrower window's list shows the same transaction.
 struct ActivityTable: View {
     @Environment(Session.self) private var session
     @Environment(ReviewStatus.self) private var review
-    let store: ActivityStore
-    @State private var checked = Set<Int>()
-    /// Rows the delete dialog asks about. Kept apart from `checked`, so cancelling leaves the checkboxes alone.
+    @Bindable var store: ActivityStore
+    /// Rows the delete dialog asks about.
     @State private var deleteTargets = Set<Int>()
     @State private var export: CSVFile?
+    @State private var sortOrder = [KeyPathComparator(\Transaction.date, order: .reverse)]
+    /// The transaction a double-click opens as a page, as the account and category spending tables do.
+    @State private var opened: AppRoute?
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                if !review.isEmpty { reviewBanner }
+        VStack(spacing: 0) {
+            // MacCalendar has no review banner.
+            if !review.isEmpty && !store.showsCalendar { reviewBanner }
+            MacActivityBar(store: store, detail: store.showsCalendar ? MacCalendar.summary(store, session: session) : sortDescription)
+            if store.showsCalendar {
+                MacCalendar(store: store).loadsCalendarBudget(store)
+            } else {
                 content
-                    .overlay(alignment: .bottom) { if !checked.isEmpty { bulkBar.padding(.bottom, 18) } }
                 footer
             }
-            .background(Theme.card)
-            Divider()
-            inspector.frame(width: 320).background(Theme.toolbar)
         }
-        .onChange(of: store.visible.first?.id, initial: true) { if store.selected == nil { store.selected = $1 } }
+        .macInspector { inspector }
+        .onChange(of: store.visible.first?.id, initial: true) {
+            if store.selected == nil { store.selected = $1 }
+            if store.selection.isEmpty, let selected = store.selected { store.selection = [selected] }
+        }
         .confirmationDialog(
             deleteTargets.count == 1 ? "Delete this transaction?" : "Delete \(deleteTargets.count) transactions?",
             isPresented: Binding(get: { !deleteTargets.isEmpty }, set: { if !$0 { deleteTargets = [] } }),
@@ -35,7 +41,7 @@ struct ActivityTable: View {
         ) {
             Button("Delete", role: .destructive) {
                 let ids = deleteTargets
-                checked.subtract(ids)
+                store.selection.subtract(ids)
                 deleteTargets = []
                 Task { await store.remove(ids: Array(ids), session: session) }
             }
@@ -46,9 +52,25 @@ struct ActivityTable: View {
             isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
             document: export, contentType: .commaSeparatedText, defaultFilename: exportName
         ) { _ in export = nil }
+        .navigationDestination(item: $opened) { RouteDestination(route: $0) }
+        .focusedSceneValue(\.exportCSV, store.visible.isEmpty ? nil : { export = CSVFile(text: ActivityModel.csv(store.visible)) })
     }
 
     private var exportName: String { ActivityModel.exportName(month: store.month) }
+
+    /// The selected rows, in the table's order.
+    private var picked: [Transaction] { store.visible.filter { store.selection.contains($0.id) } }
+
+    @ViewBuilder
+    private var inspector: some View {
+        let rows = picked
+        // The calendar selects one transaction at a time.
+        if rows.count > 1 && !store.showsCalendar {
+            ActivityBulkInspector(store: store, rows: rows) { deleteTargets = Set(rows.map(\.id)) }
+        } else {
+            ActivityInspector(store: store)
+        }
+    }
 
     private var reviewBanner: some View {
         let count = review.count
@@ -62,12 +84,13 @@ struct ActivityTable: View {
                 Text("\(count) imported transaction\(count == 1 ? "" : "s") to review").fontWeight(.semibold).foregroundStyle(Theme.text)
                 Text(from + suggested).foregroundStyle(Theme.secondary).lineLimit(1)
                 Spacer()
-                Text("Review").fontWeight(.semibold).foregroundStyle(.white)
+                Text("Review").fontWeight(.semibold).foregroundStyle(Theme.text)
                     .padding(.horizontal, 12).frame(height: 24)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline))
             }
             .padding(.horizontal, 16).frame(height: 40)
-            .background(Theme.accentTint)
+            .background(Theme.accentTint, ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { Theme.accent.opacity(0.15).frame(height: 1) }
             .contentShape(Rectangle())
         }
@@ -90,107 +113,104 @@ struct ActivityTable: View {
         }
     }
 
-    private var allChecked: Binding<Bool> {
-        Binding(
-            get: { !store.visible.isEmpty && store.visible.allSatisfy { checked.contains($0.id) } },
-            set: { checked = $0 ? Set(store.visible.map(\.id)) : [] }
-        )
+    /// One row also becomes `selected`, which the inspector and the iPad layouts show.
+    private var selection: Binding<Set<Int>> {
+        Binding {
+            store.selection
+        } set: { ids in
+            store.selection = ids
+            if ids.count == 1 { store.selected = ids.first }
+        }
     }
 
     private var table: some View {
-        Table(store.visible, selection: Bindable(store).selected) {
-            TableColumn(Text("")) { row in
-                Toggle("Select \(row.title)", isOn: Binding(
-                    get: { checked.contains(row.id) },
-                    set: { if $0 { checked.insert(row.id) } else { checked.remove(row.id) } }
-                ))
-                .labelsHidden().toggleStyle(.checkbox)
-            }
-            .width(24)
-            TableColumn("Date") { row in
+        Table(store.visible.sorted(using: sortOrder), selection: selection, sortOrder: $sortOrder) {
+            TableColumn("Date", value: \.date) { row in
                 Text(ActivityStore.dayTitle(row.day, abbreviated: true)).foregroundStyle(.secondary)
             }
-            .width(80)
-            TableColumn("Payee") { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
-            TableColumn("Category") { row in
-                CategoryPill(transaction: row)
-            }
-            .width(min: 120, ideal: 180)
-            TableColumn("Account") { row in Text(row.account).foregroundStyle(.secondary).lineLimit(1) }
+            .width(min: 64, ideal: 90)
+            TableColumn("Payee", value: \.title) { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
+            TableColumn("Category") { row in CategoryPill(transaction: row) }
+                .width(min: 120, ideal: 180)
+            TableColumn("Account", value: \.account) { row in Text(row.account).foregroundStyle(.secondary).lineLimit(1) }
                 .width(min: 100, ideal: 170)
-            TableColumn("Amount") { row in
+            TableColumn("Amount", value: \.amount) { row in
                 Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.medium).monospacedDigit()
                     .foregroundStyle(row.amount > 0 && !row.isTransfer ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .width(min: 90, ideal: 110)
+            // Numeric alignment puts the header over the right-aligned figures too.
+            .alignment(.numeric)
         }
-        .tableStyle(.inset(alternatesRowBackgrounds: false))
-        .environment(\.defaultMinListRowHeight, 34)
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .environment(\.defaultMinListRowHeight, 32)
         .scrollContentBackground(.hidden)
-        .overlay(alignment: .topLeading) {
-            // The header's select-all box, over the empty first column title.
-            Toggle("Select all transactions", isOn: allChecked).labelsHidden().toggleStyle(.checkbox)
-                .padding(.leading, 14).frame(height: 28)
-        }
         .contextMenu(forSelectionType: Int.self) { ids in
-            Button("Delete", role: .destructive) { deleteTargets = ids }
+            rowMenu(ids)
+        } primaryAction: { ids in
+            if ids.count == 1, let id = ids.first { opened = .transaction(id) }
         }
-        .onDeleteCommand {
-            // Checked rows first, else the row in the inspector.
-            deleteTargets = checked.isEmpty ? Set([store.selected].compactMap { $0 }) : checked
-        }
+        .onDeleteCommand { deleteTargets = store.selection }
     }
 
-    /// Dark floating bar while rows are checked.
-    private var bulkBar: some View {
-        HStack(spacing: 6) {
-            Text("\(checked.count) selected").fontWeight(.semibold).padding(.trailing, 8)
-            Menu {
+    /// Right-click acts on the clicked rows: the whole selection when the click is inside it, else that row.
+    @ViewBuilder
+    private func rowMenu(_ ids: Set<Int>) -> some View {
+        if !ids.isEmpty {
+            Menu("Change Category") {
                 ForEach(session.categories) { category in
-                    Button(category.displayName) { apply(.init(categoryId: category.id)) }
+                    Button(category.displayName) { apply(.init(categoryId: category.id), to: ids) }
                 }
-            } label: { barButton("Change category", color: .white) }
-            Menu {
-                ForEach(session.accounts.filter { !$0.archived }) { account in
-                    Button(account.displayName) { apply(.init(accountId: account.id)) }
-                }
-            } label: { barButton("Change account", color: .white) }
-            Button { deleteTargets = checked } label: { barButton("Delete", color: Color(red: 1, green: 0.61, blue: 0.58)) }
-            Button { checked = [] } label: {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .accessibilityLabel("Clear selection")
+            Menu("Change Account") {
+                ForEach(session.accounts.filter { !$0.archived }) { account in
+                    Button(account.displayName) { apply(.init(accountId: account.id), to: ids) }
+                }
+            }
+            Divider()
+            if ids.count == 1, let id = ids.first {
+                Button("Open") { opened = .transaction(id) }
+                if let account = store.visible.first(where: { $0.id == id })?.accountId {
+                    Button("Show in Account") { opened = .account(account) }
+                }
+                Divider()
+            }
+            Button(ids.count == 1 ? "Delete Transaction\u{2026}" : "Delete \(ids.count) Transactions\u{2026}", role: .destructive) {
+                deleteTargets = ids
+            }
         }
-        .buttonStyle(.plain)
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .foregroundStyle(.white)
-        .padding(.leading, 14).padding(6)
-        .background(Color(red: 0.067, green: 0.075, blue: 0.094), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.1)))
-        .shadow(color: .black.opacity(0.22), radius: 12, y: 8)
-        .fixedSize()
     }
 
-    private func barButton(_ title: String, color: Color) -> some View {
-        Text(title).fontWeight(.medium).foregroundStyle(color)
-            .padding(.horizontal, 12).frame(height: 28)
-            .background(Color(red: 0.165, green: 0.176, blue: 0.208), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    private func apply(_ changes: TransactionChanges, to ids: Set<Int>) {
+        Task { await store.change(ids: Array(ids), changes, session: session) }
     }
 
-    private func apply(_ changes: TransactionChanges) {
-        let ids = Array(checked)
-        checked = []
-        Task { await store.change(ids: ids, changes, session: session) }
+    /// "Sorted by date, newest first", for the bar.
+    private var sortDescription: String {
+        guard let first = sortOrder.first else { return "" }
+        let forward = first.order == .forward
+        let text: String = switch first.keyPath {
+        case \Transaction.title: forward ? "payee, A to Z" : "payee, Z to A"
+        case \Transaction.account: forward ? "account, A to Z" : "account, Z to A"
+        case \Transaction.amount: forward ? "amount, largest spend first" : "amount, largest income first"
+        default: forward ? "date, oldest first" : "date, newest first"
+        }
+        return "Sorted by " + text
     }
 
     private var footer: some View {
         let shown = store.visible.count
+        let rows = picked
         return HStack(spacing: 16) {
-            Text(shown == store.rows.count ? "\(shown) transactions" : "\(shown) of \(store.rows.count) transactions")
-                .foregroundStyle(Theme.secondary)
+            if rows.count > 1 {
+                Text("\(rows.count) of \(shown) selected").fontWeight(.semibold).foregroundStyle(Theme.text)
+                Text(ActivityBulkInspector.total(rows, rates: store.rates, currency: session.currency).native)
+                    .monospacedDigit().foregroundStyle(Theme.secondary)
+            } else {
+                Text(shown == store.rows.count ? "\(shown) transactions" : "\(shown) of \(store.rows.count) transactions")
+                    .foregroundStyle(Theme.secondary)
+            }
             ActivitySummary(store: store)
             Spacer()
             Button("Export CSV") { export = CSVFile(text: ActivityModel.csv(store.visible)) }
@@ -202,75 +222,9 @@ struct ActivityTable: View {
         .background(Theme.toolbar)
         .overlay(alignment: .top) { Divider() }
     }
-
-    @ViewBuilder
-    private var inspector: some View {
-        if let transaction = store.visible.first(where: { $0.id == store.selected }) {
-            TransactionDetailView(transaction: transaction, layout: .inspector, embedded: true) { Task { await store.load(session) } }
-                .id(transaction.id)
-        } else {
-            EmptyState(title: "Select a transaction", message: "Click a row to see its details.", symbol: "list.bullet")
-        }
-    }
 }
 
-/// Month, account and category popups from MacActivity.dc.html: outlined buttons sized to their value. The category
-/// popup also filters to rows that need a category.
-struct MacFilters: View {
-    @Environment(Session.self) private var session
-    @Bindable var store: ActivityStore
-
-    /// Category popup tag for "Needs a category".
-    private static let uncategorized = -1
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Menu {
-                Picker("Month", selection: $store.month) {
-                    ForEach(ActivityStore.recentMonths(), id: \.self) { Text($0.formatted(.dateTime.month(.wide).year())).tag($0) }
-                }
-                .pickerStyle(.inline)
-            } label: { MacPopupLabel(text: store.month.formatted(.dateTime.month(.wide).year())) }
-            Menu {
-                Picker("Account", selection: $store.accountId) {
-                    Text("All accounts").tag(Int?.none)
-                    Divider()
-                    ForEach(session.accounts.filter { !$0.archived }) { Text($0.displayName).tag(Int?.some($0.id)) }
-                }
-                .pickerStyle(.inline)
-            } label: { MacPopupLabel(text: session.accounts.first { $0.id == store.accountId }?.displayName ?? "All accounts") }
-            Menu {
-                Picker("Category", selection: category) {
-                    Text("All categories").tag(Int?.none)
-                    Text("Needs a category").tag(Int?.some(Self.uncategorized))
-                    Divider()
-                    ForEach(session.categories) { Text($0.displayName).tag(Int?.some($0.id)) }
-                }
-                .pickerStyle(.inline)
-            } label: { MacPopupLabel(text: categoryTitle) }
-        }
-        .labelsHidden()
-        .plainMenu()
-        .fixedSize()
-    }
-
-    private var categoryTitle: String {
-        if store.uncategorizedOnly { return "Needs a category" }
-        return session.categories.first { $0.id == store.categoryId }?.displayName ?? "All categories"
-    }
-
-    private var category: Binding<Int?> {
-        Binding(
-            get: { store.uncategorizedOnly ? Self.uncategorized : store.categoryId },
-            set: {
-                store.uncategorizedOnly = $0 == Self.uncategorized
-                store.categoryId = $0 == Self.uncategorized ? nil : $0
-            }
-        )
-    }
-}
-
-/// Outlined white button face for the Mac toolbar: 26pt popups with a chevron, 28pt buttons with an icon.
+/// Outlined white button face for the Mac toolbar and bars: 26pt popups with a chevron, 28pt buttons with an icon.
 struct MacPopupLabel: View {
     let text: String
     var symbol: String?
@@ -280,7 +234,7 @@ struct MacPopupLabel: View {
             if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .medium)) }
             Text(text).font(.system(size: 13, weight: .medium)).lineLimit(1)
             if symbol == nil {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.secondary)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.secondary)
             }
         }
         .foregroundStyle(Theme.text)
@@ -289,6 +243,81 @@ struct MacPopupLabel: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: symbol == nil ? 6 : 7, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: symbol == nil ? 6 : 7, style: .continuous).strokeBorder(Theme.hairline))
         .contentShape(Rectangle())
+    }
+}
+
+extension Transaction {
+    /// Whether a Mac page's toolbar search matches the row: payee, category, account, note, tags or amount.
+    func matches(_ search: String) -> Bool {
+        let text = search.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return true }
+        let fields = [title, categoryName, account, note, tags, abs(amount).formatted(.number.precision(.fractionLength(2)))]
+        return fields.contains { $0?.localizedCaseInsensitiveContains(text) == true }
+    }
+}
+
+/// A toolbar search field over a page's transactions or holdings: the system search field, so Escape clears it.
+/// Command-F focuses it. `focusRequest`, when set, focuses it and is cleared: Command-F on a page without a search
+/// opens Activity and sets it. SwiftUI's FocusState doesn't reach a text field in the toolbar, so the field is AppKit's
+/// and takes the focus as its window's first responder.
+struct MacSearchField: View {
+    @Binding var text: String
+    var prompt = "Search"
+    var focusRequest: Binding<Bool>?
+    /// Bumped to focus the field.
+    @State private var focusToken = 0
+
+    var body: some View {
+        SearchFieldView(text: $text, prompt: prompt, focusToken: focusToken)
+            .frame(width: 190)
+            .background {
+                Button("Find") { focusToken += 1 }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+            }
+            .onChange(of: focusRequest?.wrappedValue ?? false, initial: true) { _, requested in
+                guard requested else { return }
+                focusRequest?.wrappedValue = false
+                focusToken += 1
+            }
+    }
+}
+
+private struct SearchFieldView: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+    let focusToken: Int
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = prompt
+        field.delegate = context.coordinator
+        field.sendsSearchStringImmediately = true
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+        if context.coordinator.focusToken != focusToken {
+            context.coordinator.focusToken = focusToken
+            // After this update, once the field is in its window.
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, focusToken: focusToken) }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        var focusToken: Int
+
+        init(text: Binding<String>, focusToken: Int) {
+            self.text = text
+            self.focusToken = focusToken
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSSearchField { text.wrappedValue = field.stringValue }
+        }
     }
 }
 #endif

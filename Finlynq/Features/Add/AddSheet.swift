@@ -40,6 +40,25 @@ struct AddSheet: View {
     private var account: Account? { session.accounts.first { $0.id == model.accountId } }
 
     var body: some View {
+        sheet
+            .task { await prepare() }
+            // The debug route can open the sheet before the accounts arrive.
+            .onChange(of: session.accounts) { _, _ in applyDefaultAccount() }
+            .onChange(of: model.kind) { _, _ in
+                model.categoryId = nil
+                error = nil
+                model.accountId = nil
+                model.toAccountId = nil
+                applyDefaultAccount()
+                Task { await loadQuick() }
+            }
+    }
+
+    /// MacAdd.dc.html on the Mac; the iPhone and iPad layout elsewhere.
+    @ViewBuilder private var sheet: some View {
+        #if os(macOS)
+        MacAddForm(model: model, recent: displayedCategories, error: error, save: { Task { await save() } }, cancel: { dismiss() })
+        #else
         NavigationStack {
             // The bar sits below the scroll view, not over it, so the last row can always scroll into view.
             VStack(spacing: 0) {
@@ -76,26 +95,19 @@ struct AddSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
             }
             .horizontalBar()
         }
         .presentationBackground(Theme.card)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        #if os(macOS)
-        .frame(minWidth: 540, minHeight: 700)
+        // The iPad form sheet is too short for the invest form, which then scrolls its Payee under the button. A full
+        // page sheet left 550pt empty under the expense form in portrait, so the page is capped near the invest
+        // form's height (iPadPAdd, iPadAdd).
+        .presentationSizing(CappedPageSizing(width: 600, height: 780, portraitOnly: false))
         #endif
-        .task { await prepare() }
-        // The debug route can open the sheet before the accounts arrive.
-        .onChange(of: session.accounts) { _, _ in applyDefaultAccount() }
-        .onChange(of: model.kind) { _, _ in
-            model.categoryId = nil
-            error = nil
-            model.accountId = nil
-            model.toAccountId = nil
-            applyDefaultAccount()
-            Task { await loadQuick() }
-        }
     }
 
     // MARK: Pieces
@@ -133,7 +145,8 @@ struct AddSheet: View {
 
     private var currencySymbol: String {
         let code = account?.currency ?? session.currency
-        return (0.0).formatted(.currency(code: code).presentation(.narrow)).filter { !$0.isNumber && !$0.isPunctuation }
+        // The same form as every other amount ("US$" where the locale writes it so), without the digits.
+        return 0.0.money(code, cents: false).filter { !$0.isNumber && !$0.isPunctuation }.trimmingCharacters(in: .whitespaces)
     }
 
     private var categoryGrid: some View {
@@ -170,7 +183,7 @@ struct AddSheet: View {
 
     /// The quick categories, with a category picked from "All" shown in place of the last one.
     private var displayedCategories: [Category] {
-        var list = quick.isEmpty ? Array(categories.prefix(7)) : quick
+        var list = quick.isEmpty ? AddModel.quickCategories(recent: [], all: session.categories, kind: model.kind) : quick
         if let id = model.categoryId, !list.contains(where: { $0.id == id }), let picked = categories.first(where: { $0.id == id }) {
             list = Array(list.prefix(6)) + [picked]
         }
@@ -218,16 +231,13 @@ struct AddSheet: View {
                 Text(error).font(.footnote).foregroundStyle(Theme.negative).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).accessibilityIdentifier("addError")
             }
+            let enabled = model.canSave && !model.isSaving
             Button { Task { await save() } } label: {
-                Text(buttonTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .contentShape(Rectangle())
+                Text(buttonTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .buttonStyle(.plain)
-            .opacity(model.canSave && !model.isSaving ? 1 : 0.45)
-            .disabled(!model.canSave || model.isSaving)
+            .buttonStyle(PrimaryButtonStyle(height: 54, busy: model.isSaving))
+            .disabled(!enabled)
+            .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("addSave")
         }
         .frame(maxWidth: 560)
@@ -302,7 +312,7 @@ private struct CategoryTile: View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(spacing: 4) {
             Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(tint).frame(height: 20)
-            Text(title).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
+            Text(title).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundStyle(selected ? Theme.accent : dashed ? Theme.inactive : Theme.text)
                 .padding(.horizontal, 4)
         }
@@ -446,7 +456,7 @@ struct PayeeNoteRows: View {
     var body: some View {
         VStack(spacing: 0) {
             if model.kind != .transfer {
-                row("Payee", prompt: "Where you spent it", text: $model.payee).accessibilityIdentifier("addPayee")
+                row("Payee", prompt: model.kind.payeePrompt, text: $model.payee).accessibilityIdentifier("addPayee")
                 Divider()
             }
             row("Note", prompt: "Optional", text: $model.note)

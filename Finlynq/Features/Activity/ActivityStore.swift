@@ -11,12 +11,23 @@ final class ActivityStore {
     var accountId: Int?
     var categoryId: Int?
     var uncategorizedOnly = false
+    /// Set by the Mac window: wide enough for the table beside the system inspector that shows the selected row.
+    var wideLayout = false
+    /// Whether that inspector is open. The toolbar button and Control-Command-I toggle it.
+    var showsInspector = true
     /// The row shown beside the list when there is room for both (iPad landscape, iPhone Duo open). Kept here so
     /// it survives a width change.
     var selected: Int?
+    /// The Mac table's selection: one row shows in the inspector, several turn it into the bulk editor.
+    var selection: Set<Int> = []
+    /// Set by Command-F on a Mac page without its own search, which opens Activity; its search field takes the focus
+    /// and clears this.
+    var focusesSearch = false
 
     private(set) var rows: [Transaction] = []
     private(set) var bills: [Subscription] = []
+    /// The month's budget, for the calendar's loan payments. Nil when it failed to load.
+    private(set) var budget: BudgetMonth?
     private(set) var rates: ActivityModel.Rates = [:]
     private(set) var loaded = false
     private(set) var error: String?
@@ -69,6 +80,14 @@ final class ActivityStore {
         loaded = true
         bills = loadedBills ?? bills
         rates = loadedRates ?? (rates.isEmpty ? [currency: 1] : rates)
+    }
+
+    /// The month's budget, for the calendar's loan payments. Only the calendar reads it, so it loads when the calendar
+    /// shows rather than with every list load.
+    func loadBudget(api: APIClient) async {
+        let loaded = try? await api.budgetMonth(BudgetModel.monthKey(month))
+        guard !Task.isCancelled else { return }
+        budget = loaded
     }
 
     func remove(ids: [Int], session: Session) async {

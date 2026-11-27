@@ -40,7 +40,7 @@ struct ApplePaySetupView: View {
                     Card {
                         Toggle("Wait until I unlock Finlynq", isOn: $waitForUnlock).font(.subheadline).tint(Theme.accent)
                     }
-                    Text("When off, Finlynq signs in in the background to save the purchase.")
+                    Text("When off, Finlynq saves the purchase in the background without asking you to unlock.")
                         .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
                 }
                 cards
@@ -50,12 +50,13 @@ struct ApplePaySetupView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.page)
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        .pinnedBottomBar { bottomBar }
         .navigationTitle("Apple Pay")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
+        // An empty principal item; on the Mac it drew an empty glass capsule mid-toolbar.
         .toolbar { ToolbarItem(placement: .principal) { Color.clear } }
+        #endif
         .sheet(item: $fixing) { FixPurchaseSheet(purchase: $0) }
         .task { await ApplePayCapture.flush() }
     }

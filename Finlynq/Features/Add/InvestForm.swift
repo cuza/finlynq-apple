@@ -213,7 +213,10 @@ struct InvestForm: View {
         }
     }
 
-    private func defaultAccounts() {
+    private func defaultAccounts() { Self.defaultAccounts(model, banks: banks, brokerages: brokerages) }
+
+    /// Fills in the accounts the operation needs and the user hasn't picked. The Mac form uses it too.
+    static func defaultAccounts(_ model: AddModel, banks: [Account], brokerages: [Account]) {
         switch model.operation {
         case .deposit:
             model.accountId = model.accountId ?? banks.first?.id

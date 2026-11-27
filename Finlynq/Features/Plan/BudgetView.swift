@@ -35,10 +35,21 @@ struct BudgetView: View {
         .background(Theme.page)
         .navigationTitle(title)
         #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
+        .rootPageTitle()
         #endif
         .routeDestinations(segment == nil)
         .toolbar { toolbar }
+        .confirmationDialog(
+            "Fill budgets from the 3-month average?", isPresented: Binding { fillPreview != nil } set: { if !$0 { fillPreview = nil } },
+            titleVisibility: .visible, presenting: fillPreview
+        ) { preview in
+            if !preview.rows.isEmpty { Button("Fill \(preview.rows.count) budgets") { Task { await applyFill() } } }
+        } message: { preview in
+            Text(preview.rows.isEmpty
+                ? "No category has spending in the last three months to average."
+                : "\(preview.rows.count) budgets in \(month.formatted(.dateTime.month(.wide))) change, "
+                    + "\(preview.total.wholeMoney(preview.currency)) in all.")
+        }
         .alert("Couldn't save the budget", isPresented: Binding { saveError != nil } set: { if !$0 { saveError = nil } }) {
             Button("OK") {}
         } message: {
@@ -67,7 +78,15 @@ struct BudgetView: View {
                 .help("Set every budget to its 3-month average")
         }
         #else
-        if width == .compact { MonthStepperItems(month: $month) }
+        if width == .compact {
+            MonthStepperItems(month: $month)
+        } else {
+            // iPadPlan.dc.html: the iPad pages have the month in their content and Fill from average in the bar.
+            ToolbarItem(placement: .primaryAction) {
+                Button("Fill from average", systemImage: "waveform.path.ecg") { Task { await previewFill() } }
+                    .pageActionLabel().disabled(filling)
+            }
+        }
         #endif
     }
 
@@ -191,12 +210,16 @@ extension BudgetView {
             VStack(alignment: .leading, spacing: 10) {
                 Text(left >= 0 ? "Left to spend" : "Over budget").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
                 if summary.plannedSpending > 0 {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(abs(left).wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit()
-                            .foregroundStyle(left >= 0 ? Theme.text : Theme.negative).lineLimit(1).minimumScaleFactor(0.6)
-                        Spacer(minLength: 8)
-                        Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent")
-                            .font(.footnote).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                    let hero = Text(abs(left).wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(left >= 0 ? Theme.text : Theme.negative).lineLimit(1).minimumScaleFactor(0.6)
+                    let spent = Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent")
+                        .monospacedDigit().foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    if width == .wide {
+                        // iPad landscape's column is narrow beside the list, so the spent figure gets its own line.
+                        hero
+                        spent.font(.subheadline)
+                    } else {
+                        HStack(alignment: .firstTextBaseline) { hero; Spacer(minLength: 8); spent.font(.footnote) }
                     }
                     bar(budget, limit: 3, height: 10)
                     // The days figure moves under the legend when both don't fit on one line.
@@ -235,9 +258,10 @@ extension BudgetView {
                 Text("Income \(received)\(soFar ? " so far" : "")")
             }
             Spacer()
-            let leftToPlan = Text(summary.leftToPlan.wholeMoney(currency)).fontWeight(.semibold)
-                .foregroundStyle(summary.leftToPlan < 0 ? Theme.negative : Theme.text)
-            Text("Left to plan \(leftToPlan)")
+            let left = BudgetModel.leftToPlan(summary)
+            let amount = Text(left.amount.wholeMoney(currency)).fontWeight(.semibold)
+                .foregroundStyle(left.amount < 0 ? Theme.negative : Theme.text)
+            Text("\(left.label) \(amount)")
         }
         .foregroundStyle(Theme.secondary).monospacedDigit()
     }
@@ -249,7 +273,10 @@ extension BudgetView {
             HStack(spacing: 8) {
                 FilterChip(title: "All", active: filter == .all) { filter = .all }
                 FilterChip(title: "Over \u{00B7} \(over)", active: filter == .over) { filter = .over }
-                FilterChip(title: "Not budgeted \u{00B7} \(unbudgeted)", active: filter == .notBudgeted) { filter = .notBudgeted }
+                // BudgetView boards draw this chip only with a count; an empty filter is a dead end.
+                if unbudgeted > 0 || filter == .notBudgeted {
+                    FilterChip(title: "Not budgeted \u{00B7} \(unbudgeted)", active: filter == .notBudgeted) { filter = .notBudgeted }
+                }
             }
         }
         .scrollClipDisabled()
@@ -416,43 +443,30 @@ extension BudgetView {
     private func mac(_ budget: BudgetMonth) -> some View {
         let list = BudgetModel.lines(budget, filter: .all).map { BudgetRow(group: $0.group, line: $0.line) }
         let current = list.first { $0.id == selected } ?? list.first
-        return HStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 16) {
-                    MacBudgetSummary(budget: budget, currency: currency, perDay: perDay)
-                    MacBudgetTable(
-                        budget: budget, currency: currency, selected: current?.id,
-                        color: { color(of: $0, budget) },
-                        select: { selected = $0 },
-                        save: { line, amount in await save(line, amount: amount) },
-                        footer: perDay
-                    )
-                }
-                .padding(20)
+        return ScrollView {
+            VStack(spacing: 16) {
+                MacBudgetSummary(budget: budget, currency: currency, perDay: perDay)
+                MacBudgetTable(
+                    budget: budget, month: month, currency: currency, selected: current?.id,
+                    color: { color(of: $0, budget) },
+                    select: { selected = $0 },
+                    save: { line, amount in await save(line, amount: amount) },
+                    footer: perDay
+                )
             }
-            Divider()
-            Group {
-                if let id = current?.line.categoryId {
-                    CategoryDetailView(categoryId: id, month: month, style: .inspector).id(id)
-                } else {
-                    EmptyState(title: "No category", message: "Select a category.", symbol: "chart.bar")
-                }
-            }
-            .frame(width: 320)
-            .background(Theme.toolbar)
+            .padding(20)
         }
-        .confirmationDialog(
-            "Fill budgets from the 3-month average?", isPresented: Binding { fillPreview != nil } set: { if !$0 { fillPreview = nil } },
-            titleVisibility: .visible, presenting: fillPreview
-        ) { preview in
-            if !preview.rows.isEmpty { Button("Fill \(preview.rows.count) budgets") { Task { await applyFill() } } }
-        } message: { preview in
-            Text(preview.rows.isEmpty
-                ? "No category has spending in the last three months to average."
-                : "\(preview.rows.count) budgets in \(month.formatted(.dateTime.month(.wide))) change, "
-                    + "\(preview.total.wholeMoney(preview.currency)) in all.")
+        // The selected category in the window's inspector, as Activity shows its transaction.
+        .macInspector {
+            if let id = current?.line.categoryId {
+                CategoryDetailView(categoryId: id, month: month, style: .inspector).id(id)
+            } else {
+                EmptyState(title: "No category", message: "Select a category.", symbol: "chart.bar")
+            }
         }
     }
+
+    #endif
 
     private var fillRequest: BudgetFillRequest {
         BudgetFillRequest(months: [monthKey], source: .init(months: 3), overwrite: true, preview: true)
@@ -481,5 +495,4 @@ extension BudgetView {
             saveError = error.localizedDescription
         }
     }
-    #endif
 }

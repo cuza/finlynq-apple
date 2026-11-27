@@ -94,6 +94,18 @@ nonisolated struct NetWorthHistory: Decodable {
     }
 }
 
+extension NetWorthHistory {
+    private enum CodingKeys: String, CodingKey { case seriesCurrency, series }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        seriesCurrency = try container.decode(String.self, forKey: .seriesCurrency)
+        // The server pads the series with zeros before the first transaction. Dropping them keeps the charts and
+        // every "change over the period" from counting up from an empty ledger.
+        series = Array(try container.decode([Point].self, forKey: .series).drop { $0.value == 0 })
+    }
+}
+
 // MARK: Accounts and categories
 
 nonisolated struct Account: Decodable, Identifiable, Hashable {

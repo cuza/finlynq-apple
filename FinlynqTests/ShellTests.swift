@@ -128,7 +128,7 @@ struct ShellTests {
         #expect(place.tabPaths[.wealth] == NavigationPath([AppRoute.investments]))
     }
 
-    @Test func searchOpensActivityWithoutTheOldPagesButKeepsReview() {
+    @Test func searchOpensActivityWithoutTheOldPages() {
         var place = ShellPlace()
         place.sidebar = .route(.accounts)
         place.detailPath = NavigationPath([AppRoute.account(4100), AppRoute.transaction(291947)])
@@ -136,13 +136,10 @@ struct ShellTests {
         #expect(place.sidebar == .route(.activity))
         #expect(place.detailPath.isEmpty)
 
-        // The Mac's Reconcile page filters by the same search, so it stays.
+        // Review has its own search field, so Activity's search doesn't keep it.
         place.detailPath = NavigationPath([AppRoute.review])
         place.showSearch()
-        #expect(place.detailPath == NavigationPath([AppRoute.review]))
-        place.detailPath.append(AppRoute.transaction(291947))
-        place.showSearch()
-        #expect(place.detailPath.isEmpty, "only a Review page on top stays")
+        #expect(place.detailPath.isEmpty)
     }
 
     /// Paths rebuilt from their encoded pages don't compare equal to paths built from values, so compare the pages.

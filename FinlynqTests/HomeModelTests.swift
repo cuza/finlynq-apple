@@ -161,6 +161,33 @@ struct HomeModelTests {
         #expect(HomeModel.periodLabel("1y") == "past year")
         let fromZero = [("2025-11-10", 0.0), ("2026-11-09", 100)].map { NetWorthHistory.Point(date: $0.0, value: $0.1) }
         #expect(HomeModel.change(fromZero)?.percent == nil)
+        let flipped = [("2026-05-01", 127_925.0), ("2026-11-09", -168_326)].map { NetWorthHistory.Point(date: $0.0, value: $0.1) }
+        #expect(HomeModel.change(flipped)?.percent == nil)
+        let tinyBase = [("2026-05-01", 100.0), ("2026-11-09", 50_000)].map { NetWorthHistory.Point(date: $0.0, value: $0.1) }
+        #expect(HomeModel.change(tinyBase)?.percent == nil)
+    }
+
+    @MainActor @Test func aConvertedTotalIsMarked() {
+        #expect(1_234.0.total("USD", over: ["USD", "USD"]) == usd(1_234))
+        #expect((-1_234.0).total("USD", over: ["USD", "EUR"]) == "\u{2248}\u{2212}" + usd(1_234))
+        #expect(5.0.total("USD", over: ["CAD"], signed: true) == "\u{2248}+" + usd(5))
+        #expect(0.0.total("USD", over: ["CAD"]) == usd(0))
+    }
+
+    @Test func paddedZerosAreDroppedAndTheChangeSaysSince() throws {
+        let json = #"{"seriesCurrency":"USD","series":[{"date":"2025-11-10","value":0},{"date":"2026-05-01","value":0},"#
+            + #"{"date":"2026-05-02","value":100},{"date":"2026-06-01","value":0},{"date":"2026-11-10","value":150}]}"#
+        let history = try JSONDecoder().decode(NetWorthHistory.self, from: Data(json.utf8))
+        // A zero after the first real day is a real balance and stays.
+        #expect(history.series.map(\.date) == ["2026-05-02", "2026-06-01", "2026-11-10"])
+        #expect(HomeModel.change(history.series)?.amount == 50)
+        let may = history.series[0].day.monthYear
+        #expect(HomeModel.periodLabel("1y", series: history.series) == "since \(may)")
+        #expect(HomeModel.sinceLabel(history.series, period: "6m") == nil)
+        #expect(HomeModel.sinceLabel(history.series, period: "1m") == nil)
+        #expect(HomeModel.sinceLabel(history.series, period: "all") == "since \(may)")
+        let fullYear = [("2025-11-12", 1.0), ("2026-11-10", 2)].map { NetWorthHistory.Point(date: $0.0, value: $0.1) }
+        #expect(HomeModel.periodLabel("1y", series: fullYear) == "past year")
     }
 
     @Test func oneMonthRequestsSixMonthsAndKeepsTheLastMonth() {

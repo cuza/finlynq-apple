@@ -76,19 +76,24 @@ struct LoanView: View {
                 LoanMacDetail(data: data, extra: $extra, edit: edit, record: askPayment, apply: askExtra, retry: reload)
             } else if width == .compact { phone(data) } else { page(data) }
             #else
-            if width == .compact { phone(data) } else { page(data) }
+            // iPad landscape: the pane beside the Debts list (iPadDebts.dc.html) or the pushed page (iPadLoan.dc.html).
+            if embedded {
+                pane(data)
+            } else if width == .wide {
+                widePage(data)
+            } else if width == .compact { phone(data) } else { page(data) }
             #endif
         }
         .background(Theme.page)
-        .navigationTitle(embedded ? "Debts" : data?.loan.displayName ?? "Loan")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(embedded ? .inlineLarge : .large)
-        #endif
+        // iPadLoan.dc.html puts the next payment beside the title. The pane beside the Debts list keeps Debts' title.
+        .pushedPageTitle(data?.loan.displayName ?? "Loan", subtitle: data?.subtitle, enabled: !embedded)
         .toolbar {
-            // MacLoan has Edit beside the loan's name. Embedded in Debts, the toolbar is the Debts page's, so it names
-            // the loan.
-            if !macDesign {
-                ToolbarItem(placement: .primaryAction) { Button(embedded ? "Edit loan" : "Edit", action: edit).disabled(data == nil) }
+            // MacLoan, and the pane beside the Debts list, have Edit beside the loan's name, so the Debts toolbar
+            // keeps only Add loan.
+            if !macDesign && !embedded {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit", systemImage: "pencil", action: edit).pageActionLabel().disabled(data == nil)
+                }
             }
         }
         .task(id: session.revision) { await load() }
@@ -149,7 +154,7 @@ struct LoanView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 8)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bottomAction(data) }
+        .pinnedBottomBar { bottomAction(data) }
     }
 
     @ViewBuilder
@@ -188,12 +193,12 @@ struct LoanView: View {
                 .font(.subheadline).foregroundStyle(Theme.secondary)
                 if !compact {
                     Divider().padding(.vertical, 4)
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                        GridRow {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top, spacing: 16) {
                             Figure(label: "Rate", value: data.rateText)
                             Figure(label: "Payment", value: data.paymentText)
                         }
-                        GridRow {
+                        HStack(alignment: .top, spacing: 16) {
                             Figure(label: "Interest paid", value: (loan.interestPaid ?? 0).wholeMoney(loan.currency))
                             Figure(label: "Interest left", value: data.interestLeftText)
                         }
@@ -346,7 +351,14 @@ extension LoanView {
             VStack(alignment: .leading, spacing: 12) {
                 // Beside the Debts list the bar says "Debts", so the loan's name heads the pane.
                 VStack(alignment: .leading, spacing: 2) {
-                    if embedded { Text(data.loan.displayName).font(.title2.weight(.bold)).foregroundStyle(Theme.text) }
+                    if embedded {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(data.loan.displayName).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+                            Spacer()
+                            Button("Edit", action: edit).font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                                .buttonStyle(.borderless).accessibilityLabel("Edit \(data.loan.displayName)")
+                        }
+                    }
                     Text(data.subtitle).font(.subheadline).foregroundStyle(Theme.secondary)
                 }
                 .padding(.horizontal, 4)
@@ -356,13 +368,74 @@ extension LoanView {
                 eachPaymentCard(data)
             }
             .padding(.horizontal, 20).padding(.top, embedded ? 8 : 0).padding(.bottom, 8)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             if data.loan.accountId != nil, let day = data.nextDay {
                 BottomActions(actions: [.init(title: "Record \(day) payment", run: askPayment)])
             }
         }
     }
 }
+
+#if os(iOS)
+extension LoanView {
+    /// iPadDebts.dc.html: the pane beside the Debts list. The loan's name with Schedule and Edit, the summary, Record
+    /// payment and What if. Schedule opens the whole loan page.
+    private func pane(_ data: LoanData) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(data.loan.displayName).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+                        Text(data.subtitle).font(.subheadline).foregroundStyle(Theme.secondary)
+                    }
+                    Spacer()
+                    NavigationLink("Schedule", value: AppRoute.loan(data.loan.id))
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
+                    Button(action: edit) {
+                        Text("Edit").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 16).frame(height: 40).background(Theme.card, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit \(data.loan.displayName)")
+                }
+                .padding(.leading, 4)
+                summaryCard(data, compact: false)
+                recordButton(data)
+                LoanWhatIf(data: data, extra: $extra, apply: askExtra, chart: false)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 8)
+        }
+    }
+
+    /// iPadLoan.dc.html: the summary, Record payment and What if on the left; the balance and the schedule on the right.
+    private func widePage(_ data: LoanData) -> some View {
+        ScrollView {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 12) {
+                    summaryCard(data, compact: false)
+                    recordButton(data)
+                    LoanWhatIf(data: data, extra: $extra, apply: askExtra, chart: false)
+                }
+                .frame(maxWidth: .infinity)
+                VStack(spacing: 12) {
+                    if data.supportsWhatIf { Card(padding: 18) { LoanBalanceChart(data: data, extra: extra) } }
+                    LoanScheduleCard(data: data, retry: reload)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 20).padding(.bottom, 12)
+        }
+    }
+
+    /// "Record Nov 15 payment" in the page, above What if, rather than in a bar over it.
+    @ViewBuilder
+    private func recordButton(_ data: LoanData) -> some View {
+        if data.loan.accountId != nil, let day = data.nextDay {
+            Button("Record \(day) payment", action: askPayment).font(.headline).buttonStyle(PrimaryButtonStyle(height: 50))
+        }
+    }
+}
+#endif

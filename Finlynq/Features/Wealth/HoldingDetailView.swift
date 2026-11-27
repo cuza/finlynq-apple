@@ -23,10 +23,7 @@ struct HoldingDetailView: View {
             }
         }
         .background(Theme.page)
-        .navigationTitle(shown?.symbol ?? symbol)
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
+        .pushedPageTitle(shown?.symbol ?? symbol)
         .task(id: session.revision) { await load() }
     }
 
@@ -116,7 +113,7 @@ struct HoldingPane: View {
                 .padding(.horizontal, 20).padding(.bottom, 8)
             }
             #if os(iOS)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .pinnedBottomBar {
                 BottomActions(actions: [.init(title: "Buy") { trade(.buy) }, .init(title: "Sell") { trade(.sell) }])
             }
             #endif
@@ -379,9 +376,8 @@ extension HoldingPane {
                                 .font(.footnote).foregroundStyle(Theme.secondary)
                         }
                         Spacer()
-                        Text(MoneyText.format(transaction.amount, currency: transaction.currency, signed: true))
-                            .font(.subheadline.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(transaction.amount > 0 ? Theme.positive : Theme.text)
+                        RowAmount(amount: transaction.amount, currency: transaction.currency, signed: true,
+                                  color: transaction.amount > 0 ? Theme.positive : Theme.text)
                     }
                     .padding(.vertical, 2)
                 }

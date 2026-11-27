@@ -102,59 +102,6 @@ nonisolated enum StatementModel {
             .sorted { $0.total > $1.total }
     }
 
-    /// One row of the table that sets a month or quarter against the whole range (iPadPStatement.dc.html).
-    /// Amounts are signed: income positive, expenses negative.
-    enum CompareKind { case section, group, line }
-
-    struct CompareRow: Identifiable, Hashable {
-        let id: String
-        let kind: CompareKind
-        let name: String
-        let value: Double
-        let total: Double
-    }
-
-    /// Income, then its categories; Expenses, then each group and its categories. Groups and lines keep their order.
-    static func compareRows(income: [StatementGroup], expenses: [StatementGroup], column: Column) -> [CompareRow] {
-        var rows: [CompareRow] = []
-        if !income.isEmpty {
-            rows.append(CompareRow(id: "income", kind: .section, name: "Income", value: income.reduce(0) { $0 + $1.value(in: column) },
-                                   total: income.reduce(0) { $0 + $1.total }))
-            let lines = income.flatMap(\.lines).sorted { $0.total > $1.total }
-            rows += lines.map { CompareRow(id: "i-\($0.id)", kind: .line, name: $0.name, value: $0.value(in: column), total: $0.total) }
-        }
-        if !expenses.isEmpty {
-            rows.append(CompareRow(id: "expenses", kind: .section, name: "Expenses",
-                                   value: -expenses.reduce(0) { $0 + $1.value(in: column) }, total: -expenses.reduce(0) { $0 + $1.total }))
-            for group in expenses {
-                rows.append(CompareRow(id: "g-\(group.id)", kind: .group, name: group.name, value: -group.value(in: column),
-                                       total: -group.total))
-                rows += group.lines.map {
-                    CompareRow(id: "e-\($0.id)", kind: .line, name: $0.name, value: -$0.value(in: column), total: -$0.total)
-                }
-            }
-        }
-        return rows
-    }
-
-    /// How a table amount reads: nothing (under half a unit, shown as "0" in grey), money in (green, with a plus), or
-    /// money out (plain, with a minus). A refund in Income comes out negative and reads as money out.
-    enum CompareTone: Equatable { case zero, moneyIn, moneyOut }
-
-    static func compareTone(_ amount: Double) -> CompareTone {
-        abs(amount) < 0.5 ? .zero : amount > 0 ? .moneyIn : .moneyOut
-    }
-
-    /// The total column's title: "2026 total" for a calendar year, "Total" for a custom range.
-    static func totalTitle(custom: Bool, start: Date) -> String {
-        custom ? "Total" : "\(calendar.component(.year, from: start)) total"
-    }
-
-    /// The column the table opens on: the latest full one, since the running month is only "so far".
-    static func defaultColumn(_ columns: [Column]) -> Column? {
-        columns.last { !$0.isPartial } ?? columns.last
-    }
-
     /// Share of income kept. Nil without income.
     static func savingsRate(income: Double, expenses: Double) -> Double? {
         income > 0 ? (income - expenses) / income : nil
@@ -166,6 +113,38 @@ nonisolated enum StatementModel {
         let average = previous.reduce(0, +) / Double(previous.count)
         guard average > 0 else { return nil }
         return ((current / average - 1) * 100).rounded() / 100
+    }
+
+    /// One category's month against its usual month. Insights, category spending and the category budget page all
+    /// use it, so the same month gets the same verdict everywhere.
+    struct Usual: Equatable {
+        /// The average whole month: the six calendar months before, counting only months with spending.
+        let month: Double
+        /// The same share of that month as the one compared: 9/30 of it on November 9, all of it for a past month.
+        let soFar: Double
+        /// From `versusUsual`, against `soFar`.
+        let change: Double?
+    }
+
+    /// `current` (the total of `month`, a `YYYY-MM` key) against the usual month in `periods`, scaled to `share` of a
+    /// month so a month so far compares with the same part of a usual one. Nil when no earlier month has spending.
+    static func usual(_ current: Double, periods: [String: Double], month: String, share: Double) -> Usual? {
+        let start = date(ofMonth: month)
+        let values = (1...6).compactMap { back in
+            calendar.date(byAdding: .month, value: -back, to: start).flatMap { periods[BudgetModel.monthKey($0)] }
+        }
+        .filter { $0 > 0 }
+        guard !values.isEmpty else { return nil }
+        let average = values.reduce(0, +) / Double(values.count)
+        return Usual(month: average, soFar: average * share, change: versusUsual(current: current, previous: [average * share]))
+    }
+
+    /// How much of `start`'s month the days from `start` through `end` cover: 9/30 for November 1 to 9. 1 for a whole
+    /// or past month, 0 for one that hasn't started.
+    static func monthShare(from start: Date, through end: Date) -> Double {
+        let days = Double(calendar.range(of: .day, in: .month, for: start)?.count ?? 30)
+        let covered = Double((calendar.dateComponents([.day], from: start, to: end).day ?? 0) + 1)
+        return min(max(covered / days, 0), 1)
     }
 
     /// "as usual" within 5%, else "18% over usual" or "6% under usual".
@@ -191,16 +170,5 @@ nonisolated enum StatementModel {
             }
         }
         return ([header] + rows(income, kind: "Income", sign: 1) + rows(expenses, kind: "Expense", sign: -1)).joined(separator: "\n") + "\n"
-    }
-}
-
-extension StatementModel {
-    /// "0", "+$6,444" or "−$1,658", in whole units.
-    static func compareText(_ amount: Double, currency: String) -> String {
-        switch compareTone(amount) {
-        case .zero: "0"
-        case .moneyIn: "+" + amount.money(currency, cents: false)
-        case .moneyOut: "\u{2212}" + abs(amount).money(currency, cents: false)
-        }
     }
 }

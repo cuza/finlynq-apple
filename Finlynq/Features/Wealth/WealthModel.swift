@@ -25,11 +25,13 @@ nonisolated enum WealthModel {
 
     /// An account's balance per day: its own member of the history when present, else the series value
     /// (the server returns only that account when asked for one).
-    /// `toNative` converts the history's display-currency values to the account's currency.
+    /// `toNative` converts the history's display-currency values to the account's currency. Days before the account's
+    /// first non-zero balance are dropped, as the server pads them with zeros.
     static func accountSeries(_ points: [NetWorthHistory.Point], accountId: Int, toNative: Double = 1) -> [ValuePoint] {
-        points.map { point in
+        let series = points.map { point in
             ValuePoint(day: point.day, value: (point.members?.first { $0.id == accountId }?.value ?? point.value) * toNative)
         }
+        return Array(series.drop { $0.value == 0 })
     }
 
     /// Display currency to the account's currency, from the dashboard's two balances. 1 when either is zero.
@@ -68,6 +70,18 @@ nonisolated enum WealthModel {
         for group in ActivityModel.groupByDay(rows) {
             result[group.day] = balance
             balance -= group.rows.reduce(0) { $0 + $1.amount }
+        }
+        return result
+    }
+
+    /// Each row's balance just after it, by transaction id, working back from the current balance through `rows`
+    /// newest first, as `dayBalances` does.
+    static func rowBalances(_ rows: [Transaction], current: Double) -> [Int: Double] {
+        var balance = current
+        var result: [Int: Double] = [:]
+        for row in rows {
+            result[row.id] = balance
+            balance -= row.amount
         }
         return result
     }
@@ -440,5 +454,13 @@ extension WealthModel {
     /// The schedule card's rows on wider screens: the last paid row, the next one and the three after it.
     static func scheduleWindow(_ split: ScheduleSplit) -> [Amortization.Row] {
         Array(split.paid.suffix(1)) + [split.next].compactMap { $0 } + Array(split.rest.prefix(3))
+    }
+}
+
+extension WealthModel {
+    /// The cash section's title: the accounts' own group ("Banks") when they share one, so Accounts names it as Net
+    /// worth, Setup and the account page do. "Cash" for a mix of groups.
+    nonisolated static func cashTitle(_ balances: [Dashboard.Balance]) -> String {
+        Set(balances.map(\.accountGroup)).count == 1 ? balances[0].accountGroup : "Cash"
     }
 }

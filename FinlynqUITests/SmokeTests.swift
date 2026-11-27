@@ -194,19 +194,18 @@ final class SmokeTests: XCTestCase {
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Emergency fund")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         card.tap()
-        // The goal's name is the page's large title.
+        // The goal's name is the page's large title. Edit is a menu (Goal.dc.html, iPadGoal.dc.html) that holds Delete goal.
         let page = app.navigationBars["Emergency fund"]
-        let edit = page.buttons["Edit"]
+        let edit = page.descendants(matching: .any)["goalEdit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.tap()
         let delete = app.buttons["Delete goal"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
-        for _ in 0..<5 where !delete.isHittable { app.swipeUp() }
         delete.tap()
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Delete")).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
-        XCTAssertTrue(delete.waitForNonExistence(timeout: 5), "the editor sheet closes")
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 5), "the menu closes")
         XCTAssertTrue(page.waitForNonExistence(timeout: 5), "the goal page pops")
         XCTAssertTrue(card.waitForExistence(timeout: 5), "back on the goals list")
     }

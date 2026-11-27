@@ -3,17 +3,20 @@ import UniformTypeIdentifiers
 
 /// One account (Account.dc.html): balance with its history, this month's money in and out, the account's import
 /// settings, and its transactions in day groups with the end-of-day balance. Import statement uploads a file
-/// into the review queue for this account.
+/// into the review queue for this account. A wide Mac window gets MacAccount.dc.html.
 struct AccountDetailView: View {
     let id: Int
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
+    @Environment(\.layoutColumn) private var column
     @State private var data: AccountData?
     @State private var error: String?
-    @State private var period = "6m"
+    @State var period = "6m"
     @Environment(\.presentEditor) private var present
-    @State private var importing = false
+    @State var importing = false
     @State private var notice: String?
+    /// The wide layout's transactions past the first few days.
+    @State var showAllRows = false
 
     struct AccountData {
         let balance: Dashboard.Balance
@@ -29,20 +32,28 @@ struct AccountDetailView: View {
 
     var body: some View {
         LoadState(value: data, error: error, retry: reload) { data in
-            ScrollView { content(data) }
-            #if os(iOS)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+            #if os(macOS)
+            if LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.account) {
+                MacAccountDetail(page: self, data: data)
+            } else {
+                ScrollView { content(data) }
+            }
+            #else
+            if width == .wide {
+                ScrollView { wideContent(data) }
+            } else {
+                ScrollView { content(data) }
+                    .pinnedBottomBar {
                     BottomActions(actions: [
-                        .init(title: "Import statement") { importing = true }, .init(title: "Reconcile balance", route: .review)
-                    ])
-                }
+                            .init(title: "Import statement") { importing = true }, .init(title: "Review imports", route: .review)
+                        ])
+                    }
+            }
             #endif
         }
         .background(Theme.page)
-        .navigationTitle(data?.balance.name ?? "Account")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.large)
-        #endif
+        // iPadAccount.dc.html: the group and currency sit with the title, so the columns start at the top.
+        .pushedPageTitle(data?.balance.name ?? "Account", subtitle: data.map(subtitle))
         .navigationDestination(for: Transaction.self) { transaction in
             TransactionDetailView(transaction: transaction, embedded: false) { Task { await session.didSave() } }
                 .measuresLayoutWidth()
@@ -50,12 +61,23 @@ struct AccountDetailView: View {
         .toolbar {
             #if os(macOS)
             ToolbarItem(placement: .primaryAction) {
-                Button("Import statement", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Import statement".macTitleCase, systemImage: "square.and.arrow.down") { importing = true }
                     .macTitleAndIcon().disabled(data == nil)
+            }
+            #else
+            if width == .wide {
+                // Reconcile only while the bank check is off; a balanced account has nothing to reconcile.
+                if let check = data?.check, !BalanceCheckCard.isBalanced(check) {
+                    ToolbarItem(placement: .primaryAction) { NavigationLink("Reconcile", value: AppRoute.review) }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Import statement".macTitleCase, systemImage: "square.and.arrow.down") { importing = true }
+                        .pageActionLabel().disabled(data == nil)
+                }
             }
             #endif
             ToolbarItem(placement: .primaryAction) {
-                Button("Edit", systemImage: "pencil") { edit() }.macTitleAndIcon().disabled(data == nil)
+                Button("Edit", systemImage: "pencil") { edit() }.pageActionLabel().disabled(data == nil)
             }
         }
         .task(id: "\(session.revision)|\(period)") { await load() }
@@ -73,8 +95,7 @@ struct AccountDetailView: View {
     private func content(_ data: AccountData) -> some View {
         VStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text([data.balance.accountGroup, data.balance.currency].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
-                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                Text(subtitle(data)).font(.subheadline).foregroundStyle(Theme.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4).padding(.top, -10)
@@ -84,12 +105,17 @@ struct AccountDetailView: View {
             if let account = data.account { settingsRow(account) }
             transactions(data)
         }
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
 
-    private func balanceCard(_ data: AccountData) -> some View {
+    /// "Banks · USD": the account's group and currency.
+    func subtitle(_ data: AccountData) -> String {
+        [data.balance.accountGroup, data.balance.currency].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+    }
+
+    func balanceCard(_ data: AccountData) -> some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -100,14 +126,21 @@ struct AccountDetailView: View {
                 HeadlineMoney(amount: data.balance.balance, currency: data.balance.currency, size: 36)
                 if let first = data.history.first, let last = data.history.last, data.history.count > 1 {
                     let change = last.value - first.value
-                    let label = period == "6m" ? "in 6 months" : period == "1y" ? "in a year" : "since \(first.day.monthYear)"
-                    Text("\(MoneyText.format(change, currency: data.balance.currency, signed: true)) \(label)")
-                        .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(change.gainColor)
+                    let label = HomeModel.sinceLabel(first: first.day, last: last.day, period: period)
+                        ?? (period == "6m" ? "in 6 months" : "in a year")
+                    let changeText = Text("\(MoneyText.format(change, currency: data.balance.currency, signed: true)) \(label)")
+                        .fontWeight(.semibold).foregroundStyle(change.gainColor)
+                    // iPadAccount.dc.html: the balance in the display currency leads the line.
+                    let converted = width == .wide && data.balance.currency != session.currency
+                        ? Text(data.balance.convertedBalance.wholeMoney(session.currency) + " \u{00B7} ").foregroundStyle(Theme.secondary)
+                        : Text("")
+                    (converted + changeText).font(.subheadline).monospacedDigit()
                 }
                 if data.historyFailed {
                     InlineError(message: "Couldn't load the balance history") { Task { await load() } }
                 } else if data.history.count > 1 {
-                    TimeSeriesChart(points: data.history, color: Theme.accent, height: 150, currency: data.balance.currency)
+                    TimeSeriesChart(points: data.history, color: Theme.accent, height: width == .wide ? 110 : 150,
+                                    currency: data.balance.currency)
                         .padding(.top, 8)
                         .accessibilityLabel("Balance over time")
                 }
@@ -117,7 +150,7 @@ struct AccountDetailView: View {
         }
     }
 
-    private var periodPicker: some View {
+    var periodPicker: some View {
         Picker("Period", selection: $period) {
             Text("6M").tag("6m")
             Text("1Y").tag("1y")
@@ -128,7 +161,7 @@ struct AccountDetailView: View {
 
     /// One card split by a divider on iPhone; two tiles side by side on wider columns (iPadPAccount.dc.html).
     @ViewBuilder
-    private func flowsCard(_ data: AccountData) -> some View {
+    func flowsCard(_ data: AccountData) -> some View {
         let flows = WealthModel.monthFlows(data.rows, accountId: id, today: data.today)
         let currency = data.balance.currency
         let moneyIn = Figure(
@@ -158,14 +191,19 @@ struct AccountDetailView: View {
         .accessibilityLabel("This month")
     }
 
-    private func edit() {
+    func edit() {
         if let data { present(.editAccount(data.balance, data.account)) }
     }
 
-    private func settingsRow(_ account: Account) -> some View {
+    /// The account's import mode and CSV mapping mode in words, each when the server sent it.
+    static func importSettings(_ account: Account) -> [String] {
         let mode = ["auto": "Auto-approve imports", "approve": "Approve each import", "manual": "Review imports by hand"]
         let csv = ["confirm": "Confirm CSV mapping", "auto": "Apply CSV mapping automatically"]
-        let detail = [account.mode.flatMap { mode[$0] }, account.csvMappingMode.flatMap { csv[$0] }].compactMap { $0 }
+        return [account.mode.flatMap { mode[$0] }, account.csvMappingMode.flatMap { csv[$0] }].compactMap { $0 }
+    }
+
+    func settingsRow(_ account: Account) -> some View {
+        let detail = Self.importSettings(account)
         return Button { edit() } label: {
             Card(padding: 16) {
                 HStack(spacing: 12) {
@@ -219,7 +257,7 @@ struct AccountDetailView: View {
 
     // MARK: Loading
 
-    private func reload() { Task { await load() } }
+    func reload() { Task { await load() } }
 
     private func load() async {
         let api = session.api
@@ -271,9 +309,11 @@ struct AccountDetailView: View {
 }
 
 /// "Bank balance check" (Account.dc.html): the latest statement balance the bank reported against Finlynq's balance.
-private struct BalanceCheckCard: View {
+struct BalanceCheckCard: View {
     let check: BalanceSummary
     let currency: String
+    /// MacAccount.dc.html's "Import a newer statement" link. Nil hides it.
+    var onImport: (() -> Void)?
 
     var body: some View {
         Card(padding: 16) {
@@ -295,23 +335,37 @@ private struct BalanceCheckCard: View {
                     // The server compares both sides on the statement's date (iPadPAccount.dc.html).
                     line(check.anchorDate.map { "Finlynq on \($0.monthDay)" } ?? "Finlynq's balance", system)
                 }
+                #if os(macOS)
+                if let onImport {
+                    Button(check.bankSideLatest == nil ? "Import a statement" : "Import a newer statement", action: onImport)
+                        .buttonStyle(.link)
+                }
+                #endif
             }
         }
     }
 
+    private var status: some View { Self.status(check, currency: currency) }
+
     /// The server's `status` decides the chip. `no_anchor` means no statement balance yet; any other status with a
     /// zero difference is balanced, and with a difference shows it.
-    @ViewBuilder
-    private var status: some View {
+    static func status(_ check: BalanceSummary, currency: String) -> Chip {
         if check.status == "no_anchor" || check.bankSideLatest == nil {
             Chip(text: "No statement yet", tint: Theme.secondary, background: Theme.fill)
         } else if let delta = check.delta, abs(delta) >= 0.005 {
             Chip(text: "Off by \(abs(delta).money(check.currency ?? currency))", tint: Theme.warning, background: Theme.warningTint)
-        } else if ["balanced", "matched", "ok", "reconciled"].contains(check.status) || check.delta != nil {
+        } else if isBalanced(check) {
             Chip(text: "\u{2713} Balanced", tint: Theme.positive, background: Theme.positiveTint)
         } else {
             Chip(text: check.status.replacingOccurrences(of: "_", with: " ").capitalized, tint: Theme.secondary, background: Theme.fill)
         }
+    }
+
+    /// True when the check shows the Balanced chip.
+    static func isBalanced(_ check: BalanceSummary) -> Bool {
+        guard check.status != "no_anchor", check.bankSideLatest != nil else { return false }
+        if let delta = check.delta { return abs(delta) < 0.005 }
+        return ["balanced", "matched", "ok", "reconciled"].contains(check.status)
     }
 
     private func line(_ label: String, _ amount: Double) -> some View {

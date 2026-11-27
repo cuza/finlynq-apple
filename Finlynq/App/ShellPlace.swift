@@ -10,6 +10,8 @@ struct ShellPlace {
     var segment = PlanSegment.budget
     var sidebar = RootView.SidebarItem.route(.home)
     var detailPath = NavigationPath()
+    /// The loan Debts opens on, when a Mac link to a loan switched the sidebar to Debts.
+    var debtsLoan: Int?
     /// The Settings sheet, open over Home on iPhone. On iPad Settings is a sidebar page.
     var showsSettings = false
 
@@ -46,11 +48,10 @@ struct ShellPlace {
         }
     }
 
-    /// Typing in the sidebar or toolbar search opens Activity with the results on top. Review stays, because the
-    /// Mac's Reconcile page filters by the same search.
+    /// Typing in the sidebar or toolbar search opens Activity with the results on top.
     mutating func showSearch() {
         sidebar = .route(.activity)
-        if detailPath.lastRoute != .review { detailPath = NavigationPath() }
+        detailPath = NavigationPath()
     }
 }
 

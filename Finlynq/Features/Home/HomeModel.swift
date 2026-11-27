@@ -250,11 +250,35 @@ nonisolated struct HomeModel {
         return last.value - base.value
     }
 
-    /// Change from the first to the last point of the loaded series. The percent is nil when the start is not positive.
+    /// Change from the first to the last point of the loaded series. The percent is nil when either end is not
+    /// positive (the sign flipped) or the change is over 10 times the start, where a near-zero base makes the
+    /// percent meaningless (231.6% for a balance that went from +₹127,925 to −₹168,326).
     static func change(_ series: [NetWorthHistory.Point]) -> (amount: Double, percent: Double?)? {
         guard series.count > 1, let first = series.first, let last = series.last else { return nil }
         let amount = last.value - first.value
-        return (amount, first.value > 0 ? amount / first.value : nil)
+        let meaningful = first.value > 0 && last.value > 0 && abs(amount) <= first.value * 10
+        return (amount, meaningful ? amount / first.value : nil)
+    }
+
+    /// "since May 2026" when a series starts more than a month after its period would (the ledger is younger than
+    /// the period), so a change label doesn't claim "in 1 year" for six months of data. Nil when the series covers
+    /// the period and the caller keeps its own wording. "all" always counts from the first point.
+    static func sinceLabel(first: Date, last: Date, period: String) -> String? {
+        if let months = ["1m": 1, "6m": 6, "1y": 12][period],
+           let start = calendar.date(byAdding: .month, value: 1 - months, to: last), first <= start {
+            return nil
+        }
+        return "since \(first.monthYear)"
+    }
+
+    static func sinceLabel(_ series: [NetWorthHistory.Point], period: String) -> String? {
+        guard let first = series.first, let last = series.last else { return nil }
+        return sinceLabel(first: first.day, last: last.day, period: period)
+    }
+
+    /// "past year", or "since May 2026" when `series` is younger than the period.
+    static func periodLabel(_ period: String, series: [NetWorthHistory.Point]) -> String {
+        sinceLabel(series, period: period) ?? periodLabel(period)
     }
 
     /// The period's change in words, e.g. "past year" for "1y".

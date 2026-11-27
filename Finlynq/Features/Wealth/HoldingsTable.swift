@@ -8,6 +8,8 @@ import SwiftUI
 struct HoldingsTable: View {
     let overview: PortfolioOverview
     let groupByAccount: Bool
+    /// The toolbar search: symbols and names that contain it.
+    var search = ""
     @Binding var selected: String?
     @State private var sort = Column.value
     @State private var ascending = false
@@ -25,7 +27,11 @@ struct HoldingsTable: View {
     private var currency: String { overview.displayCurrency }
 
     private var rows: [PortfolioOverview.Holding] {
-        overview.byHolding.sorted { lhs, rhs in
+        overview.byHolding.filter { row in
+            search.isEmpty || (row.symbol ?? "").localizedCaseInsensitiveContains(search)
+                || row.name.localizedCaseInsensitiveContains(search)
+        }
+        .sorted { lhs, rhs in
             let names = ((lhs.symbol ?? lhs.name).localizedStandardCompare(rhs.symbol ?? rhs.name)) == .orderedAscending
             let order = byName ? names : key(lhs) < key(rhs) || (key(lhs) == key(rhs) && names)
             return ascending ? order : !order

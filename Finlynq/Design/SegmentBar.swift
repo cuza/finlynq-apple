@@ -52,17 +52,20 @@ struct HeaderPill<Content: View>: View {
     }
 }
 
-/// "‹ November ›": steps a month back or forward.
+/// "‹ November ›": steps a month back or forward. Command-Option-Left and Right step it; Command-[ and ] mean Back and
+/// Forward on the Mac.
 struct MonthStepper: View {
     @Binding var month: Date
     var format: Date.FormatStyle = .dateTime.month(.wide)
 
     var body: some View {
         HeaderPill {
-            Button { step(-1) } label: { chevron("chevron.left") }.accessibilityLabel("Previous month").keyboardShortcut("[")
+            Button { step(-1) } label: { chevron("chevron.left") }.accessibilityLabel("Previous month")
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Text(month.formatted(format)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                 .monospacedDigit().fixedSize()
-            Button { step(1) } label: { chevron("chevron.right") }.accessibilityLabel("Next month").keyboardShortcut("]")
+            Button { step(1) } label: { chevron("chevron.right") }.accessibilityLabel("Next month")
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
         }
         .buttonStyle(.plain)
     }
@@ -86,9 +89,11 @@ struct MonthStepperItems: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("Previous month", systemImage: "chevron.left") { month = MonthStepper.step(month, by: -1) }.keyboardShortcut("[")
+            Button("Previous month", systemImage: "chevron.left") { month = MonthStepper.step(month, by: -1) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Text(month.formatted(format)).monospacedDigit().fixedSize()
-            Button("Next month", systemImage: "chevron.right") { month = MonthStepper.step(month, by: 1) }.keyboardShortcut("]")
+            Button("Next month", systemImage: "chevron.right") { month = MonthStepper.step(month, by: 1) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
         }
     }
 }
@@ -111,23 +116,116 @@ struct InlineError: View {
     }
 }
 
-/// A pushed page's bar: the system large title and a trailing control.
+/// A pushed page's bar: its title and a trailing control.
 /// Off for an embedded pane, so it doesn't replace its host's title.
 struct PushedPageBar<Trailing: View>: ViewModifier {
     let enabled: Bool
     let title: String
+    /// Beside the title in iPad landscape.
+    var subtitle: String?
     @ViewBuilder let trailing: Trailing
 
     func body(content: Content) -> some View {
         if enabled {
             content
-                .navigationTitle(title)
-            #if os(iOS)
-                .toolbarTitleDisplayMode(.large)
+                .pushedPageTitle(title, subtitle: subtitle)
                 .toolbar { ToolbarItem(placement: .primaryAction) { trailing } }
-            #endif
         } else {
             content
         }
+    }
+}
+
+/// A pushed page's title. In iPad landscape it sits on the bar's row after the back button, with the subtitle beside
+/// it, as the iPad boards draw it (iPadLoan, iPadGoal, iPadTax). The system ignores `.inlineLarge` on a page with a
+/// back button and puts a large title under the bar, so there the title is a leading toolbar item over an inline bar
+/// with its own title removed. Large under the bar elsewhere.
+private struct PushedPageTitle: ViewModifier {
+    @Environment(\.layoutWidth) private var width
+    let title: String
+    let subtitle: String?
+    /// The page's width. The title gets at most half of it, so the trailing buttons keep their room and a long
+    /// account name or payee truncates instead of running under them.
+    @State private var pageWidth: CGFloat = 0
+
+    /// The modifiers apply in every width, with values that depend on it, so a rotation keeps the page's state.
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        let wide = width == .wide
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+            .navigationTitle(title)
+            .toolbarTitleDisplayMode(wide ? .inline : .large)
+            .toolbar(removing: wide ? .title : nil)
+            .toolbar {
+                if wide {
+                    ToolbarItem(placement: .topBarLeading) {
+                        // The subtitle drops out before the title truncates.
+                        ViewThatFits(in: .horizontal) {
+                            titleRow(subtitle: subtitle)
+                            titleRow(subtitle: nil)
+                        }
+                        .frame(width: max(pageWidth / 2, 200), alignment: .leading)
+                        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                    }
+                    .sharedBackgroundHidden()
+                }
+            }
+        #else
+        content.navigationTitle(title)
+        #endif
+    }
+
+    private func titleRow(subtitle: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title).font(.largeTitle.bold()).foregroundStyle(Theme.text).layoutPriority(1)
+            if let subtitle { Text(subtitle).foregroundStyle(Theme.secondary).fixedSize() }
+        }
+        .lineLimit(1)
+    }
+}
+
+/// A sidebar page's title: in iPad landscape on one row with the toolbar buttons, as the iPad boards draw it, so no
+/// empty band sits over the content. Large under the bar otherwise.
+private struct RootPageTitle: ViewModifier {
+    @Environment(\.layoutWidth) private var width
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarTitleDisplayMode(width == .wide ? .inlineLarge : .large)
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    func rootPageTitle() -> some View { modifier(RootPageTitle()) }
+
+    /// A pushed page's title, with `subtitle` beside it in iPad landscape. Off for an embedded pane, so it doesn't
+    /// replace its host's title.
+    @ViewBuilder
+    func pushedPageTitle(_ title: String, subtitle: String? = nil, enabled: Bool = true) -> some View {
+        if enabled { modifier(PushedPageTitle(title: title, subtitle: subtitle)) } else { self }
+    }
+
+    /// A page's own toolbar action (New goal, Add bill, Edit) as text on iOS, as the boards draw it, so it doesn't
+    /// read as a second +. The Mac shows the title beside the symbol, as in the Mac designs.
+    func pageActionLabel() -> some View {
+        #if os(macOS)
+        labelStyle(.titleAndIcon)
+        #else
+        labelStyle(.titleOnly)
+        #endif
+    }
+
+    /// Pins `bar` under a pushed page's content. On iPhone the tab bar hides while the page is up, as the boards
+    /// draw these pages, so the two bars don't stack and cover the content.
+    func pinnedBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        #if os(iOS)
+        safeAreaInset(edge: .bottom, spacing: 0, content: bar).toolbar(.hidden, for: .tabBar)
+        #else
+        safeAreaInset(edge: .bottom, spacing: 0, content: bar)
+        #endif
     }
 }
