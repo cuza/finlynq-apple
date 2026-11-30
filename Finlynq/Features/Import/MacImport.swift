@@ -130,15 +130,12 @@ extension ImportSheet {
         return ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(headers.indices, id: \.self) { index in
-                    let field = index < mapping.fields.count ? mapping.fields[index] : .skip
+                    let field = mapping.field(at: index)
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("\"\(headers[index])\" reads as").font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                             Picker("\"\(headers[index])\" reads as", selection: Binding { field } set: { new in
-                                remap(mapping) { columns in
-                                    while columns.fields.count <= index { columns.fields.append(.skip) }
-                                    columns.fields[index] = new
-                                }
+                                remap(mapping) { $0.set(new, at: index) }
                             }) {
                                 ForEach(ImportColumns.Field.allCases) { Text($0.macTitle).tag($0) }
                             }
@@ -170,7 +167,7 @@ extension ImportSheet {
     }
 
     private func remap(to columns: ImportColumns) {
-        Task { await model.apply(columns, remember: model.isSaved, api: session.api, accountName: accountName) }
+        Task { await model.remap(columns, api: session.api, accountName: accountName) }
     }
 
     // MARK: Summary and footer

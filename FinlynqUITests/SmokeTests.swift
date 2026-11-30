@@ -89,6 +89,10 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(save.waitForNonExistence(timeout: 5), "the sheet dismisses after Save")
         XCTAssertTrue(tab(app, homeTitle).exists)
         XCTAssertFalse(app.staticTexts["addError"].exists)
+        // The fixture server keeps the write: an expense of 12.5 in Dining.
+        let sent = app.staticTexts["fixtureLastWrite"].label
+        XCTAssertTrue(sent.hasPrefix("POST /api/transactions "), sent)
+        XCTAssertTrue(sent.contains(#""amount":-12.5"#), sent)
     }
 
     @MainActor
@@ -112,7 +116,7 @@ final class SmokeTests: XCTestCase {
 
     /// Skips unless turning this device swaps the tab bar for the sidebar: an iPhone Plus or Pro Max, 926pt tall or
     /// more, is compact in portrait and regular in landscape. A smaller iPhone stays compact and an iPad is regular
-    /// both ways. `scripts/check.sh` runs these on `ROTATE_SIM_ID`, a Pro Max.
+    /// both ways. Run these on an iPhone Pro Max simulator.
     @MainActor
     private func skipUnlessTurningSwapsTheShell(_ app: XCUIApplication, tab title: String) throws {
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 5))
@@ -127,7 +131,7 @@ final class SmokeTests: XCTestCase {
         let wealth = tab(app, "Wealth")
         XCTAssertTrue(wealth.waitForExistence(timeout: 5))
         if !wealth.isSelected { wealth.tap() }
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Chequing,")).firstMatch
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Chequing")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         XCTAssertTrue(app.navigationBars["Chequing"].waitForExistence(timeout: 10), "the account page is pushed")

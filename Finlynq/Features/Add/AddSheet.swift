@@ -45,11 +45,8 @@ struct AddSheet: View {
             // The debug route can open the sheet before the accounts arrive.
             .onChange(of: session.accounts) { _, _ in applyDefaultAccount() }
             .onChange(of: model.kind) { _, _ in
-                model.categoryId = nil
                 error = nil
-                model.accountId = nil
-                model.toAccountId = nil
-                applyDefaultAccount()
+                model.kindChanged(accounts: session.accounts)
                 Task { await loadQuick() }
             }
     }
@@ -178,17 +175,16 @@ struct AddSheet: View {
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
             }
+            // AddPayeeFilled.dc.html: the category a picked payee brought.
+            if let payee = model.categoryFilledBy, let name = categories.first(where: { $0.id == model.categoryId })?.displayName {
+                Label("\(name), as last time at \(payee)", systemImage: "checkmark")
+                    .font(.system(size: 13)).foregroundStyle(Theme.secondary).labelStyle(.titleAndIcon)
+            }
         }
     }
 
     /// The quick categories, with a category picked from "All" shown in place of the last one.
-    private var displayedCategories: [Category] {
-        var list = quick.isEmpty ? AddModel.quickCategories(recent: [], all: session.categories, kind: model.kind) : quick
-        if let id = model.categoryId, !list.contains(where: { $0.id == id }), let picked = categories.first(where: { $0.id == id }) {
-            list = Array(list.prefix(6)) + [picked]
-        }
-        return list
-    }
+    private var displayedCategories: [Category] { model.displayedCategories(quick: quick, all: session.categories) }
 
     private var transferAccounts: some View {
         AddGroup {
@@ -207,7 +203,8 @@ struct AddSheet: View {
                         ForEach(accounts) { Text($0.displayName).tag(Optional($0.id)) }
                     }
                 } label: {
-                    AddChip(symbol: "creditcard", text: account?.displayName ?? "Account", large: !usesPad)
+                    AddChip(symbol: account == nil ? "creditcard" : nil, text: account?.displayName ?? "Account", large: !usesPad,
+                            logo: account.map { AccountLogo($0, size: 20) })
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -261,11 +258,7 @@ struct AddSheet: View {
         await loadQuick()
     }
 
-    private func applyDefaultAccount() {
-        // The Invest form picks its own accounts.
-        guard model.accountId == nil, model.kind != .invest else { return }
-        model.accountId = accounts.first { !$0.isInvestment }?.id ?? accounts.first?.id
-    }
+    private func applyDefaultAccount() { model.applyDefaultAccount(session.accounts) }
 
     private func loadQuick() async {
         guard model.kind.categoryType != nil else { return }
@@ -338,9 +331,12 @@ struct AddChip: View {
     var secondary = false
     /// iPad and Mac use 14pt text.
     var large = false
+    /// The account chip's logo, before the text.
+    var logo: AccountLogo?
 
     var body: some View {
         HStack(spacing: 6) {
+            if let logo { logo.padding(.leading, -4) }
             if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
             Text(text).font(.system(size: large ? 14 : 13, weight: .medium)).lineLimit(1)
         }
@@ -363,7 +359,7 @@ struct AddGroup<Content: View>: View {
     }
 }
 
-/// An account menu row: icon, caption, account name and a chevron.
+/// An account menu row: logo, caption, account name and a chevron.
 struct AddAccountRow: View {
     let title: String
     @Binding var selection: Int?
@@ -379,9 +375,11 @@ struct AddAccountRow: View {
             }
         } label: {
             HStack(spacing: 12) {
-                let symbol = account.map { Icons.account(group: $0.group, isLiability: $0.type == "L", isInvestment: $0.isInvestment) }
-                IconTile(symbol: symbol ?? "building.columns.fill", tint: account?.isInvestment == true ? Theme.invest : Theme.accent,
-                         background: account?.isInvestment == true ? Theme.investTint : Theme.accentTint, size: 34)
+                if let account {
+                    AccountLogo(account, size: 34)
+                } else {
+                    IconTile(symbol: "building.columns.fill", size: 34)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
                     Text(account?.displayName ?? "Choose").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
@@ -419,58 +417,6 @@ struct AddDateButton<Label: View>: View {
                     .presentationCompactAdaptation(.popover)
                     .onChange(of: date) { _, _ in open = false }
             }
-    }
-}
-
-/// iPhone: "+ Payee, note" opens an alert with the two fields. Transfers have no payee.
-struct PayeeNoteChip: View {
-    @Bindable var model: AddModel
-    @State private var open = false
-
-    private var hasPayee: Bool { model.kind != .transfer }
-
-    private var text: String {
-        let parts = [hasPayee ? model.payee : "", model.note].filter { !$0.isEmpty }
-        if !parts.isEmpty { return parts.joined(separator: " · ") }
-        return hasPayee ? "+ Payee, note" : "+ Note"
-    }
-
-    var body: some View {
-        Button { open = true } label: {
-            AddChip(text: text, secondary: model.payee.isEmpty && model.note.isEmpty)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("addDetails")
-        .alert(hasPayee ? "Payee and note" : "Note", isPresented: $open) {
-            if hasPayee { TextField("Payee", text: $model.payee).accessibilityIdentifier("addPayee") }
-            TextField("Note", text: $model.note)
-            Button("Done") {}
-        }
-    }
-}
-
-/// iPad and Mac: payee and note rows on a grey card (iPadAdd.dc.html). Transfers have no payee.
-struct PayeeNoteRows: View {
-    @Bindable var model: AddModel
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if model.kind != .transfer {
-                row("Payee", prompt: model.kind.payeePrompt, text: $model.payee).accessibilityIdentifier("addPayee")
-                Divider()
-            }
-            row("Note", prompt: "Optional", text: $model.note)
-        }
-        .padding(.horizontal, 14)
-        .background(Theme.page, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private func row(_ title: String, prompt: String, text: Binding<String>) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text).frame(width: 56, alignment: .leading)
-            TextField(title, text: text, prompt: Text(prompt)).textFieldStyle(.plain).font(.system(size: 15))
-        }
-        .frame(height: 48)
     }
 }
 

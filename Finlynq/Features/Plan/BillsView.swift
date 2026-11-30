@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// Bills (Bills.dc.html): what tracked bills cost per month and year, what is due this week and later this month,
-/// and recurring payments found in the ledger that can be tracked with one tap.
+/// and recurring payments found in the ledger that can be tracked with one tap or marked not a subscription
+/// (BillsNotSub.dc.html).
 struct BillsView: View {
     var segment: Binding<PlanSegment>?
-    @Environment(Session.self) private var session
+    @Environment(Session.self) var session
     @Environment(\.layoutWidth) private var width
     @Environment(\.layoutColumn) private var column
     @Environment(\.presentEditor) private var present
-    @State var tracking: Set<String> = []
-    @State private var trackError: String?
+    /// Track and Not a subscription: what is in flight, the payees marked on this visit, and errors.
+    @State var store = BillsStore()
     @State var attempt = 0
     /// iPadBills: the subscription in the pane. Nil shows the biggest bill.
     @State private var selected: Int?
@@ -22,11 +23,12 @@ struct BillsView: View {
         let suggestions: [RecurringSuggestion]?
         /// The account that pays each loan, for the loan rows' account.
         var loanPayers: [Int: (id: Int, name: String)] = [:]
+        /// Payees marked not a subscription; nil when the request failed or the server predates it.
+        var dismissals: [SubscriptionDismissal]?
     }
 
     var today: Date { Fixtures.today }
     var currency: String { session.currency }
-    private static let calendar = Calendar(identifier: .gregorian)
     /// iPadBills: a list and a detail pane. The Mac keeps its single column.
     private var padWide: Bool {
         #if os(iOS)
@@ -59,10 +61,16 @@ struct BillsView: View {
                 Button("Add bill".macTitleCase, systemImage: "calendar.badge.plus") { present(.addBill) }.pageActionLabel()
             }
         }
-        .alert("Couldn't track this bill", isPresented: Binding { trackError != nil } set: { if !$0 { trackError = nil } }) {
+        .alert("Couldn't track this bill", isPresented: Binding { store.trackError != nil } set: { if !$0 { store.trackError = nil } }) {
             Button("OK") {}
         } message: {
-            Text(trackError ?? "")
+            Text(store.trackError ?? "")
+        }
+        .alert("Couldn't change the suggestion",
+               isPresented: Binding { store.dismissError != nil } set: { if !$0 { store.dismissError = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(store.dismissError ?? "")
         }
     }
 
@@ -71,50 +79,26 @@ struct BillsView: View {
         async let subscriptions = api.subscriptions()
         async let budget = optionalLoad("bills budget") { try await api.budgetMonth(BudgetModel.monthKey(Fixtures.today)) }
         async let suggestions = optionalLoad("recurring") { try await api.recurringSuggestions() }
+        async let dismissals = optionalLoad("subscription dismissals") { try await api.subscriptionDismissals() }
         let loadedBudget = await budget
         return try await Data(subscriptions: subscriptions, budget: loadedBudget, suggestions: suggestions,
-                              loanPayers: session.loanPayers(loadedBudget))
+                              loanPayers: session.loanPayers(loadedBudget), dismissals: dismissals)
     }
 
     // MARK: Figures
 
-    func active(_ data: Data) -> [Subscription] { data.subscriptions.filter { $0.status == "active" } }
+    func active(_ data: Data) -> [Subscription] { BillsModel.active(data.subscriptions) }
 
-    private func amount(_ subscription: Subscription) -> Double { subscription.displayAmount ?? subscription.amount }
-
-    private func monthly(_ subscription: Subscription) -> Double {
-        BudgetModel.perMonth(amount(subscription), frequency: subscription.frequency)
-    }
-
-    func perMonth(_ data: Data) -> Double { active(data).reduce(0) { $0 + monthly($1) } }
+    func perMonth(_ data: Data) -> Double { BillsModel.perMonth(data.subscriptions) }
 
     /// Every bill and loan payment due in the next 30 days, as Due this week counts them.
-    func next30Days(_ data: Data) -> Double {
-        guard let end = Self.calendar.date(byAdding: .day, value: 30, to: today) else { return 0 }
-        return BudgetModel.bills(data.subscriptions, budget: data.budget, from: today, through: end).reduce(0) { $0 + $1.amount }
-    }
-
-    /// The pane's bill: the one picked, else the one that costs the most a month.
-    private func selectedBill(_ data: Data) -> Subscription? {
-        data.subscriptions.first { $0.id == selected }
-            ?? active(data).max { monthly($0) < monthly($1) }
-    }
-
-    /// Bills after this week through the end of the month: subscriptions and unpaid loan payments, soonest first.
-    private func laterThisMonth(_ data: Data) -> [Bill] {
-        let start = Self.calendar.startOfDay(for: today)
-        guard let weekEnd = Self.calendar.date(byAdding: .day, value: 7, to: start),
-              let monthEnd = Self.calendar.dateInterval(of: .month, for: today)?.end else { return [] }
-        return BudgetModel.bills(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, from: weekEnd, through: monthEnd)
-            .filter { $0.date > weekEnd && $0.date < monthEnd }
-    }
+    func next30Days(_ data: Data) -> Double { BillsModel.next30Days(data.subscriptions, budget: data.budget, today: today) }
 
     func untracked(_ data: Data) -> [RecurringSuggestion] {
-        let transfers = Set(session.categories.filter { $0.type != "E" || $0.group == "Savings" }.map(\.id))
-        let tracked = Set(data.subscriptions.map { $0.displayName.lowercased() })
-        return BudgetModel.untracked(data.suggestions ?? [], tracked: tracked, transferCategories: transfers)
+        BillsModel.untracked(data.suggestions ?? [], subscriptions: data.subscriptions, categories: session.categories)
     }
 
+    func subscription(of bill: Bill, in data: Data) -> Subscription? { BillsModel.subscription(of: bill, in: data.subscriptions) }
 }
 
 // MARK: Layout
@@ -123,7 +107,7 @@ extension BillsView {
 
     private func content(_ data: Data) -> some View {
         let week = HomeModel.billsThisWeek(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, today: today)
-        let later = laterThisMonth(data)
+        let later = BillsModel.laterThisMonth(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, today: today)
         let wide = width == .wide
         return ScrollView {
             VStack(spacing: 12) {
@@ -139,7 +123,9 @@ extension BillsView {
                         }
                         .frame(width: 410)
                         VStack(spacing: 12) {
-                            if let bill = selectedBill(data) { BillPane(bill: bill, monthlyTotal: perMonth(data)) }
+                            if let bill = BillsModel.selected(data.subscriptions, id: selected) {
+                                BillPane(bill: bill, monthlyTotal: perMonth(data))
+                            }
                             foundCard(data)
                         }
                     }
@@ -188,7 +174,7 @@ extension BillsView {
 
     /// ", 1 loan payment" on iPad landscape, whose Next 30 days total counts them.
     private func loanPayments(_ data: Data) -> String {
-        let loans = (data.budget?.debt ?? []).filter { $0.paid < $0.planned }.count
+        let loans = BillsModel.unpaidLoans(data.budget)
         guard padWide, loans > 0 else { return "" }
         return ", \(loans) loan \(loans == 1 ? "payment" : "payments")"
     }
@@ -226,13 +212,6 @@ extension BillsView {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// A subscription's bill, by the id BudgetModel and HomeModel give it ("s12" or "s12-2026-11-10"). Loan
-    /// payments have none.
-    func subscription(of bill: Bill, in data: Data) -> Subscription? {
-        guard bill.id.hasPrefix("s"), let id = Int(bill.id.dropFirst().prefix { $0.isNumber }) else { return nil }
-        return data.subscriptions.first { $0.id == id }
-    }
-
     private func billsCard(_ title: String, _ bills: [Bill], empty: String, data: Data) -> some View {
         Card(padding: 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -264,8 +243,7 @@ extension BillsView {
 
     /// The bill's own amount, in iPad landscape only, when it is charged in another currency.
     private func nativeAmount(_ subscription: Subscription?) -> String? {
-        guard padWide, let subscription, subscription.currency != currency else { return nil }
-        return subscription.amount.money(subscription.currency)
+        padWide ? BillsModel.native(subscription, currency: currency) : nil
     }
 
     private func billRow(_ bill: Bill, native subscription: Subscription? = nil, chevron: Bool) -> some View {
@@ -283,7 +261,7 @@ extension BillsView {
     /// iPadBills: every tracked bill, soonest first, so one due after this month (rent on the 1st) is still listed.
     private func allBillsCard(_ data: Data) -> some View {
         let bills = data.subscriptions.sorted { ($0.nextDate ?? "~") < ($1.nextDate ?? "~") }
-        let current = padWide ? selectedBill(data)?.id : nil
+        let current = padWide ? BillsModel.selected(data.subscriptions, id: selected)?.id : nil
         return Card(padding: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HomeCardHeader(title: "All bills", detail: "By next date", layout: width == .compact ? .phone : .pad)
@@ -293,7 +271,7 @@ extension BillsView {
                     let detail = sub.status == "paused" ? "Paused" : schedule.joined(separator: " \u{00B7} ")
                     Button { open(sub) } label: {
                         let icon = Icons.bill(name: sub.displayName, category: sub.categoryName, isLoan: false)
-                        BillRow(icon: icon, name: sub.displayName, detail: detail, amount: amount(sub).money(currency),
+                        BillRow(icon: icon, name: sub.displayName, detail: detail, amount: BillsModel.amount(sub).money(currency),
                                 secondary: nativeAmount(sub), chevron: true)
                             .padding(.horizontal, 10)
                             .background(sub.id == current ? Theme.accentTint : .clear, in: RoundedRectangle(cornerRadius: 12))
@@ -308,8 +286,9 @@ extension BillsView {
 
     @ViewBuilder
     private func foundCard(_ data: Data) -> some View {
-        let found = untracked(data)
-        if data.suggestions == nil || !found.isEmpty {
+        let found = NotSubscription.rows(untracked(data), dismissed: data.dismissals ?? [], marked: store.marked)
+        let notSubs = NotSubscription.items(dismissed: data.dismissals ?? [], marked: store.marked)
+        if data.suggestions == nil || !found.isEmpty || !notSubs.isEmpty {
             Card(padding: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
@@ -326,7 +305,28 @@ extension BillsView {
                     if data.suggestions == nil {
                         InlineError(message: "Couldn't load recurring payments") { attempt += 1 }
                     } else {
-                        DividedRows(items: padWide && !allFound ? Array(found.prefix(4)) : found) { suggestionRow($0) }
+                        DividedRows(items: padWide && !allFound ? Array(found.prefix(4)) : found) { row in
+                            if row.marked {
+                                NotSubscriptionUndoRow(payee: row.suggestion.payee) { Task { await undoDismiss(row.suggestion.payee) } }
+                            } else {
+                                suggestionRow(row.suggestion)
+                            }
+                        }
+                    }
+                    if !notSubs.isEmpty {
+                        Divider()
+                        NavigationLink {
+                            NotSubscriptionList(items: notSubs) { await restore($0) }
+                        } label: {
+                            HStack {
+                                Text("Marked not a subscription").foregroundStyle(Theme.text)
+                                Spacer()
+                                Text("\(notSubs.count)").foregroundStyle(Theme.secondary).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+                            }
+                            .padding(.vertical, 10).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -337,14 +337,18 @@ extension BillsView {
         let category = session.categories.first { $0.id == suggestion.categoryId }?.displayName
         let icon = Icons.bill(name: suggestion.payee, category: category, isLoan: false)
         let amount = abs(suggestion.avgAmountDisplay ?? suggestion.avgAmount)
-        let busy = tracking.contains(suggestion.id)
+        let busy = store.tracking.contains(suggestion.id)
         return HStack(spacing: 14) {
             IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(suggestion.payee).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text("\(amount.money(suggestion.avgAmountDisplay == nil ? suggestion.currency : currency)) \(suggestion.frequency) "
-                    + "\u{00B7} seen \(suggestion.count) times")
-                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                let cost = "\(amount.money(suggestion.avgAmountDisplay == nil ? suggestion.currency : currency)) \(suggestion.frequency)"
+                // The count drops off when the line doesn't fit beside Track and the × button.
+                ViewThatFits(in: .horizontal) {
+                    Text("\(cost) \u{00B7} seen \(suggestion.count) times")
+                    Text(cost)
+                }
+                .lineLimit(1).font(.subheadline).foregroundStyle(Theme.secondary)
             }
             Spacer(minLength: 8)
             Button { Task { await track(suggestion) } } label: {
@@ -358,24 +362,19 @@ extension BillsView {
             .buttonStyle(.plain)
             .disabled(busy)
             .accessibilityLabel("Track \(suggestion.payee)")
+            Button { Task { await dismiss([suggestion.payee]) } } label: {
+                Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.secondary)
+                    .frame(width: 34, height: 34).background(Theme.fill, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Not a subscription: \(suggestion.payee)")
         }
         .padding(.vertical, 9)
     }
 
     /// Adds the suggestion as a subscription with the payee's average amount, in its own currency.
     func track(_ suggestion: RecurringSuggestion) async {
-        tracking.insert(suggestion.id)
-        defer { tracking.remove(suggestion.id) }
-        let input = SubscriptionInput(
-            name: suggestion.payee, amount: abs(suggestion.avgAmount), currency: suggestion.currency, frequency: suggestion.frequency,
-            categoryId: suggestion.categoryId, accountId: suggestion.accountId, nextDate: suggestion.nextDate, notes: nil
-        )
-        do {
-            try await session.api.createSubscription(input)
-            await session.didSave()
-        } catch {
-            trackError = error.localizedDescription
-        }
+        await store.track(suggestion, api: session.api) { await session.didSave() }
     }
 }
 

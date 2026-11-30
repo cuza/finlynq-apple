@@ -22,6 +22,13 @@ nonisolated enum CategorySpendingModel {
     }
 
     /// `YYYY-MM` keys newest first, each with its rows in the order they came in.
+    /// "Finlynq Dining 2026-11-01 to 2026-11-30.csv". A slash or colon in the category's name becomes a dash, since
+    /// neither can be in a file name.
+    static func exportName(category: String?, start: String, end: String) -> String {
+        let name = (category ?? "category").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return "Finlynq \(name) \(start) to \(end).csv"
+    }
+
     static func groupByMonth(_ rows: [Transaction]) -> [(month: String, rows: [Transaction])] {
         Dictionary(grouping: rows) { String($0.date.prefix(7)) }.map { (month: $0.key, rows: $0.value) }.sorted { $0.month > $1.month }
     }

@@ -185,8 +185,8 @@ struct HoldingsList: View {
         overview.byHolding.map { holding in
             Row(
                 id: holding.key, type: holding.assetType, symbol: holding.symbol ?? holding.name, key: holding.key,
-                title: holding.symbol ?? holding.name,
-                subtitle: Self.subtitle(holding), shares: holding.totalQty.formatted(.number.precision(.fractionLength(0...4))),
+                title: holding.title,
+                subtitle: holding.listSubtitle, shares: holding.totalQty.formatted(.number.precision(.fractionLength(0...4))),
                 price: holding.currentPriceDisplay.map { $0.money(currency) } ?? "", value: holding.marketValueDisplay.wholeMoney(currency),
                 exactValue: holding.marketValueDisplay.money(currency),
                 day: holding.dayChangePct, gain: holding.unrealizedGainDisplay, gainPct: holding.unrealizedGainPct,
@@ -196,13 +196,13 @@ struct HoldingsList: View {
     }
 
     private var groupedRows: [Row] {
-        let positions = Dictionary(grouping: overview.holdings ?? [], by: { $0.accountName ?? "Other" })
+        let positions = Dictionary(grouping: overview.holdings ?? [], by: { $0.accountName?.readable ?? "Other" })
         return positions.keys.sorted().flatMap { account in
             (positions[account] ?? []).enumerated().map { index, position in
                 Row(
                     id: "\(account)|\(position.id)", type: position.assetType ?? "stock", symbol: position.symbol ?? position.label,
                     key: nil, title: position.label,
-                    subtitle: position.name ?? position.assetType?.capitalized ?? "",
+                    subtitle: position.name?.readable ?? position.assetType?.capitalized ?? "",
                     shares: position.quantity.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? "",
                     price: "", value: (position.marketValueDisplay ?? 0).wholeMoney(currency),
                     exactValue: (position.marketValueDisplay ?? 0).money(currency), day: position.changePct, gain: nil,
@@ -417,16 +417,6 @@ struct HoldingsList: View {
         default: Text(text(column, row))
         }
     }
-
-    /// The security's long name, or its asset type when the server has no name for it.
-    static func subtitle(_ holding: PortfolioOverview.Holding) -> String {
-        if let description = holding.description, !description.isEmpty, description != holding.symbol { return description }
-        if holding.name != holding.symbol { return holding.name }
-        // With no fund name, "Stock" under an ETF's ticker says nothing true, so only kinds that differ from a
-        // listed security get a label.
-        let types = ["crypto": "Crypto", "cash": "Cash", "metal": "Metal"]
-        return types[holding.assetType] ?? ""
-    }
 }
 
 #if os(macOS)
@@ -435,6 +425,8 @@ struct InvestmentKPIs: View {
     let overview: PortfolioOverview
     let performance: PortfolioPerformance?
     let accountNames: [String]
+    /// The toolbar's period: 1m, 6m, ytd, 1y or all.
+    var period = "all"
 
     var body: some View {
         let summary = overview.summary
@@ -453,19 +445,32 @@ struct InvestmentKPIs: View {
                 Text("\(summary.totalUnrealizedGainPct.signedPercent) on cost")
                     .foregroundStyle(summary.totalUnrealizedGainDisplay.gainColor)
             }
-            tile("Total return", summary.totalReturnDisplay.signedWhole(currency), summary.totalReturnDisplay.gainColor) {
-                HStack(spacing: 6) {
-                    Text(summary.totalReturnPct.signedPercent).foregroundStyle(summary.totalReturnDisplay.gainColor)
-                    if let twrr = performance?.twrr?.period {
-                        Chip(text: "TWRR " + (twrr * 100).signedPercent, tint: Theme.invest, background: Theme.investTint)
-                    }
+            // A picked period shows that period's time-weighted return; All, or no performance, the lifetime figures.
+            if let label = Self.returnLabel(period), let twrr = performance?.twrr?.period {
+                tile(label, (twrr * 100).signedPercent, twrr.gainColor) {
+                    Text("Time-weighted").foregroundStyle(Theme.secondary)
+                    mwrrChip
                 }
-                if let mwrr = performance?.mwrr, mwrr.converged == true, let irr = mwrr.irr {
-                    Chip(text: "MWRR " + (irr * 100).signedPercent, tint: Theme.invest, background: Theme.investTint)
+            } else {
+                tile("Total return", summary.totalReturnDisplay.signedWhole(currency), summary.totalReturnDisplay.gainColor) {
+                    Text(summary.totalReturnPct.signedPercent).foregroundStyle(summary.totalReturnDisplay.gainColor)
+                    mwrrChip
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The Mac return tile's title for a picked period, or nil for All, which shows the lifetime total return.
+    static func returnLabel(_ period: String) -> String? {
+        ["1m": "Return, past month", "6m": "Return, past 6 months", "ytd": "Return, this year", "1y": "Return, past year"][period]
+    }
+
+    @ViewBuilder private var mwrrChip: some View {
+        if let mwrr = performance?.mwrr, mwrr.converged == true, let irr = mwrr.irr {
+            Chip(text: "MWRR " + (irr * 100).signedPercent, tint: Theme.invest, background: Theme.investTint)
+                .help("Money-weighted return (XIRR) for the period")
+        }
     }
 
     private func tile(_ label: String, _ value: String, _ color: Color, @ViewBuilder detail: () -> some View) -> some View {

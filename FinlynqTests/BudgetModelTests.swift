@@ -111,4 +111,32 @@ struct BudgetModelTests {
         // Spent exactly is paid, and a line without a budget can't be over it.
         #expect(split.onTrack.map(\.name) == ["Dining", "Rent", "Gifts"])
     }
+
+    @Test func leftCountsMoneyCarriedIn() throws {
+        // Dining rolls over: ₹8,400 budgeted, ₹1,200 carried in from October, ₹7,686 spent.
+        let json = """
+        {"key":"g:Food","name":"Food","budgeted":8400,"actual":8586,"left":1014,"carriedIn":1200,"status":"ok","lines":[
+          {"key":"c:1","name":"Dining","budgeted":8400,"actual":7686,"left":1914,"carriedIn":1200,"rollover":true,"status":"ok"},
+          {"key":"c:2","name":"Gifts","budgeted":null,"actual":900,"left":-900,"carriedIn":0,"rollover":true,"status":"over"},
+          {"key":"c:3","name":"Treats","budgeted":null,"actual":300,"left":200,"carriedIn":500,"rollover":true,"status":"ok"},
+          {"key":"c:4","name":"Snacks","budgeted":200,"actual":250,"status":"over"}]}
+        """
+        let group = try JSONDecoder().decode(BudgetMonth.Group.self, from: Data(json.utf8))
+        let lines = group.lines
+        #expect(lines[0].remaining == 1914 && lines[0].available == 9600)
+        #expect(BudgetModel.lineStatus(spent: lines[0].actual, budget: lines[0].available) == .ok)
+        // A rollover line with no budget of its own reads as budgeted when money was carried in.
+        #expect(!lines[1].isBudgeted && lines[2].isBudgeted && lines[2].remaining == 200)
+        // An older server sends no `left` or carry: budget less spent.
+        #expect(lines[3].remaining == -50 && lines[3].carriedIn == nil)
+        #expect(group.remaining == 1014)
+        let month = try JSONDecoder().decode(BudgetMonth.self, from: Data("""
+        {"month":"2026-11","currency":"INR","income":[],"debt":[],"spending":[\(json)],"summary":{"plannedIncome":0,\
+        "receivedIncome":0,"plannedSpending":8600,"spent":9136,"plannedDebt":0,"paidDebt":0,"leftToPlan":0,"netCashFlow":0}}
+        """.utf8))
+        #expect(BudgetModel.lines(month, filter: .notBudgeted).map(\.line.name) == ["Gifts"])
+        #expect(BudgetModel.lines(month, filter: .over).map(\.line.name) == ["Snacks"])
+        // Left to spend counts the groups' carried-in money: 8,600 planned + 1,200 carried in - 9,136 spent.
+        #expect(month.spendingTotal.carriedIn == 1200 && month.spendingTotal.remaining == 664)
+    }
 }

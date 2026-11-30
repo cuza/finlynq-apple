@@ -102,7 +102,7 @@ struct LoanView: View {
                 Button("From \(payer.name)") { Task { await recordPayment(from: payer.accountId) } }
             }
         } message: {
-            Text("Records a transfer to \(data?.loan.accountName ?? "the loan account").")
+            Text("Records a transfer to \(data?.loan.accountName?.readable ?? "the loan account").")
         }
         .confirmationDialog("Pay \(extra.wholeMoney(data?.currency)) extra each month?", isPresented: $confirmExtra,
             titleVisibility: .visible) {
@@ -318,12 +318,9 @@ struct LoanView: View {
     }
 
     private func recordPayment(from accountId: Int) async {
-        guard let data, let loanAccount = data.loan.accountId, let next = data.facts.next else { return }
+        guard let data, let transfer = WealthModel.paymentTransfer(data.loan, next: data.facts.next, from: accountId) else { return }
         do {
-            try await session.api.createTransfer(TransferInput(
-                fromAccountId: accountId, toAccountId: loanAccount, enteredAmount: next.payment, date: next.date,
-                note: "\(data.loan.displayName) payment"
-            ))
+            try await session.api.createTransfer(transfer)
             await session.didSave()
         } catch {
             WealthView.log.error("loan payment failed: \(String(describing: error), privacy: .public)")
@@ -334,7 +331,7 @@ struct LoanView: View {
     private func applyExtra() async {
         guard let loan = data?.loan else { return }
         do {
-            try await session.api.updateLoan(LoanUpdate(id: loan.id, extraPayment: (loan.extraPayment ?? 0) + extra))
+            try await session.api.updateLoan(WealthModel.extraUpdate(loan, adding: extra))
             await session.didSave()
             extra = 0
         } catch {

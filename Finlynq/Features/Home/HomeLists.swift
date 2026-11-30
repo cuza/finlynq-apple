@@ -36,9 +36,10 @@ struct BudgetCard: View {
     @ViewBuilder
     private var content: some View {
         let title = today.formatted(.dateTime.month(.wide)) + " budget"
-        if let summary = budget?.summary, summary.plannedSpending > 0 {
+        if let budget, budget.summary.plannedSpending > 0 {
+            let summary = budget.summary
             let planned = summary.plannedSpending
-            let left = planned - summary.spent
+            let left = budget.spendingTotal.remaining
             let groupRows = rows
             VStack(alignment: .leading, spacing: layout == .mac ? 12 : 10) {
                 HomeCardHeader(

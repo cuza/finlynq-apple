@@ -27,9 +27,7 @@ struct DebtsView: View {
         func facts(_ loan: Loan) -> WealthModel.LoanFacts { WealthModel.facts(loan, schedule: schedules[loan.id], today: today) }
 
         /// Liabilities with no loan linked to them, such as credit cards.
-        var cards: [Dashboard.Balance] {
-            WealthModel.debts(dashboard.balances).filter { balance in !loans.contains { $0.accountId == balance.accountId } }
-        }
+        var cards: [Dashboard.Balance] { WealthModel.cards(dashboard.balances, loans: loans) }
         /// Loans that still have a balance.
         var active: [Loan] { loans.filter { WealthModel.remaining($0) > 0.005 } }
     }
@@ -93,17 +91,11 @@ struct DebtsView: View {
     private func summaryCard(_ data: DebtsData) -> some View {
         let currency = data.dashboard.displayCurrency
         let debts = WealthModel.debts(data.dashboard.balances)
-        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
+        let owed = WealthModel.owed(debts).total(currency, over: debts.map(\.currency))
         let projection = WealthModel.debtProjection(data.active.map { ($0, data.schedules[$0.id]?.schedule ?? []) }, today: data.today)
         let year = Calendar(identifier: .gregorian).component(.year, from: data.today)
-        let monthly = data.active.reduce(0) {
-            $0 + ($1.monthlyEquivalentPaymentDisplay ?? WealthModel.payment($1) * WealthModel.displayRate($1))
-        }
-        let thisYear = data.active.reduce(0) {
-            $0 + WealthModel.interest(data.schedules[$1.id]?.schedule ?? [], year: year) * WealthModel.displayRate($1)
-        }
-        let left = data.active.reduce(0) { $0 + (data.facts($1).interestLeft ?? 0) * WealthModel.displayRate($1) }
-        let debtFree = data.active.compactMap { data.facts($0).payoff }.max()
+        let summary = WealthModel.debtSummary(data.active, schedules: data.schedules, today: data.today)
+        let debtFree = summary.debtFree
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top) {
@@ -136,9 +128,9 @@ struct DebtsView: View {
                 }
                 Divider()
                 HStack(alignment: .top) {
-                    Figure(label: "Monthly", value: monthly.wholeMoney(currency))
-                    Figure(label: "Interest \(String(year))", value: thisYear.wholeMoney(currency))
-                    Figure(label: "Interest left", value: left.wholeMoney(currency))
+                    Figure(label: "Monthly", value: summary.monthly.wholeMoney(currency))
+                    Figure(label: "Interest \(String(year))", value: summary.interestThisYear.wholeMoney(currency))
+                    Figure(label: "Interest left", value: summary.interestLeft.wholeMoney(currency))
                 }
             }
         }
@@ -179,7 +171,11 @@ struct DebtsView: View {
                 if let payment { Text(WealthModel.lastPaidText(payment)).font(.subheadline).foregroundStyle(Theme.secondary) }
             }
             Spacer()
-            Text(abs(card.balance).wholeMoney(card.currency)).font(.body.weight(.semibold)).monospacedDigit()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(abs(card.balance).wholeMoney(card.currency)).font(.body.weight(.semibold)).monospacedDigit()
+                // An overpaid card (positive balance) holds a credit, not a debt.
+                if WealthModel.isCredit(card) { Text("Credit").font(.subheadline).foregroundStyle(Theme.secondary) }
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -272,8 +268,8 @@ extension DebtsView {
     private func sideSummary(_ data: DebtsData) -> some View {
         let currency = data.dashboard.displayCurrency
         let debts = WealthModel.debts(data.dashboard.balances)
-        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
-        let end = data.active.compactMap { data.facts($0).payoff }.max()
+        let owed = WealthModel.owed(debts).total(currency, over: debts.map(\.currency))
+        let end = WealthModel.debtSummary(data.active, schedules: data.schedules, today: data.today).debtFree
         return VStack(spacing: 12) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -331,7 +327,10 @@ extension DebtsView {
                 }
             }
             Spacer(minLength: 6)
-            Text(abs(card.balance).wholeMoney(card.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(abs(card.balance).wholeMoney(card.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize()
+                if WealthModel.isCredit(card) { Text("Credit").font(.footnote).foregroundStyle(Theme.secondary) }
+            }
         }
         .padding(12)
         .contentShape(Rectangle())
@@ -391,7 +390,8 @@ extension DebtsView {
                         padRow(symbol: "creditcard", name: card.name,
                                lines: [data.cardPayments[card.accountId].map(WealthModel.lastPaidText)].compactMap { $0 },
                                amounts: [card.convertedBalance.wholeMoney(display),
-                                         card.currency == display ? nil : abs(card.balance).money(card.currency)].compactMap { $0 },
+                                         card.currency == display ? nil : abs(card.balance).money(card.currency),
+                                         WealthModel.isCredit(card) ? "Credit" : nil].compactMap { $0 },
                                selected: false)
                         .padding(14)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -407,14 +407,14 @@ extension DebtsView {
     private func padTotal(_ data: DebtsData) -> some View {
         let currency = data.dashboard.displayCurrency
         let debts = WealthModel.debts(data.dashboard.balances)
-        let owed = abs(debts.reduce(0) { $0 + $1.convertedBalance }).total(currency, over: debts.map(\.currency))
+        let owed = WealthModel.owed(debts).total(currency, over: debts.map(\.currency))
         return HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Total owed").font(.subheadline).foregroundStyle(Theme.secondary)
                 Text(owed).font(.title.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer(minLength: 8)
-            if let end = data.active.compactMap({ data.facts($0).payoff }).max() {
+            if let end = WealthModel.debtSummary(data.active, schedules: data.schedules, today: data.today).debtFree {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("Debt-free").font(.subheadline).foregroundStyle(Theme.secondary)
                     Text(end.monthYear).font(.body.weight(.semibold))
@@ -431,9 +431,7 @@ extension DebtsView {
     private func padLoan(_ loan: Loan, data: DebtsData, selected: Bool) -> some View {
         let display = data.dashboard.displayCurrency
         let payoff = data.facts(loan).payoff.map(\.monthYear)
-        let monthly = (loan.paymentFrequency ?? "monthly") == "monthly"
-        let payment = monthly ? "\(WealthModel.payment(loan).wholeMoney(loan.currency)) a month"
-            : WealthModel.paymentLabel(loan, short: false)
+        let payment = WealthModel.monthlyText(loan)
         let owed = WealthModel.remaining(loan)
         return VStack(alignment: .leading, spacing: 10) {
             padRow(symbol: Self.symbol(loan), name: loan.displayName,

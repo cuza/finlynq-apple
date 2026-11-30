@@ -18,18 +18,9 @@ struct TransactionDetailView: View {
     /// Called after a save, split change or delete so the list can reload.
     let onChange: () -> Void
 
-    @State private var payee: String
-    @State private var note: String
-    @State private var tags: String
-    @State private var categoryId: Int?
-    @State private var accountId: Int?
-    @State private var date: Date
-    @State private var drafts: [SplitDraft] = []
-    @State private var savedDrafts: [SplitDraft] = []
-    @State private var similar: (count: Int, average: Double)?
-    @State private var ruleCreated = false
-    @State private var saving = false
-    @State private var error: String?
+    @State private var editor: TransactionEditor
+    /// Scrolled to put the Tags row at the top while it is edited, so its suggestions clear the keyboard.
+    @State private var scroll = ScrollPosition()
     @State private var confirmDelete = false
 
     #if os(macOS)
@@ -45,25 +36,11 @@ struct TransactionDetailView: View {
         self.layout = layout
         self.embedded = embedded
         self.onChange = onChange
-        _payee = State(initialValue: transaction.payee ?? "")
-        _note = State(initialValue: transaction.note ?? "")
-        _tags = State(initialValue: transaction.tags ?? "")
-        _categoryId = State(initialValue: transaction.categoryId)
-        _accountId = State(initialValue: transaction.accountId)
-        _date = State(initialValue: transaction.day)
+        _editor = State(initialValue: TransactionEditor(transaction))
     }
 
-    private var dirty: Bool {
-        payee != (transaction.payee ?? "") || note != (transaction.note ?? "") || tags != (transaction.tags ?? "")
-            || (transaction.isSimple
-                && (categoryId != transaction.categoryId || accountId != transaction.accountId || date != transaction.day))
-    }
-
-    private var kind: String {
-        if transaction.isTransfer { return "Transfer" }
-        if transaction.portfolioHoldingId != nil { return "Investment" }
-        return transaction.amount > 0 ? "Income" : "Expense"
-    }
+    private var dirty: Bool { editor.dirty }
+    private var saving: Bool { editor.saving }
 
     // MARK: Metrics
 
@@ -79,13 +56,13 @@ struct TransactionDetailView: View {
                 fieldsCard
                 if transaction.isSimple {
                     SplitEditor(
-                        drafts: $drafts, total: transaction.amount, currency: transaction.currency,
-                        seedCategoryId: transaction.categoryId, compact: compact, dirty: splitsDirty, saving: saving,
+                        drafts: $editor.drafts, total: transaction.amount, currency: transaction.currency,
+                        seedCategoryId: transaction.categoryId, compact: compact, dirty: editor.splitsDirty, saving: saving,
                         onSave: { Task { await saveSplits() } }, onClear: { Task { await clearSplits() } }
                     )
                 }
                 suggestions
-                if let error {
+                if let error = editor.error {
                     Text(error).font(DetailFont.small).foregroundStyle(Theme.negative).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !compact { footer }
@@ -97,6 +74,7 @@ struct TransactionDetailView: View {
             .frame(maxWidth: embedded ? .infinity : 680, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollPosition($scroll)
         // MacActivity.dc.html pins Delete to the bottom of the inspector.
         .safeAreaInset(edge: .bottom) {
             if compact { footer.frame(maxWidth: embedded ? .infinity : 644).padding(.horizontal, 18).padding(.vertical, 12)
@@ -122,14 +100,9 @@ struct TransactionDetailView: View {
         DetailFooter(layout: layout, dirty: dirty, saving: saving, onSave: { Task { await save() } }, onDelete: { confirmDelete = true })
     }
 
-    private var splitsDirty: Bool {
-        drafts.map { [$0.categoryId ?? 0, $0.amount, $0.note] as [AnyHashable] }
-            != savedDrafts.map { [$0.categoryId ?? 0, $0.amount, $0.note] as [AnyHashable] }
-    }
-
     // MARK: Header
 
-    private var subtitle: String { "\(kind) · \(transaction.day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))" }
+    private var subtitle: String { "\(editor.kind) · \(transaction.day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))" }
 
     private var amountText: Text { Text(MoneyText.format(transaction.amount, currency: transaction.currency)).bold() }
 
@@ -208,18 +181,26 @@ struct TransactionDetailView: View {
 
     private var fieldsCard: some View {
         VStack(spacing: 0) {
-            field("Payee") { TextField("Payee", text: $payee).textFieldStyle(.plain) }
+            PayeeField(
+                text: $editor.payee, options: $editor.payeeOptions, label: Text("Payee").foregroundStyle(Theme.secondary),
+                labelWidth: labelWidth, spacing: 10, rowHeight: rowHeight, nested: true,
+                onPick: { editor.fillCategory($0, categories: session.categories) }
+            )
+            .textFieldStyle(.plain)
+            .fontWeight(.medium)
+            .zIndex(1)
             Divider()
             field("Category") {
                 if transaction.isSimple {
                     Menu {
-                        Picker("Category", selection: $categoryId) {
+                        Picker("Category", selection: $editor.categoryId) {
                             Text("No category").tag(Int?.none)
                             ForEach(session.categories) { Text($0.displayName).tag(Int?.some($0.id)) }
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(categoryText).foregroundStyle(categoryId == nil && drafts.count < 2 ? Theme.warning : Theme.text)
+                            Text(categoryText)
+                                .foregroundStyle(editor.categoryId == nil && editor.drafts.count < 2 ? Theme.warning : Theme.text)
                                 .lineLimit(1)
                             editHint("chevron.up.chevron.down")
                         }
@@ -229,14 +210,14 @@ struct TransactionDetailView: View {
                 } else {
                     Text(transaction.isTransfer ? "Transfer" : (transaction.categoryName ?? "None")).foregroundStyle(Theme.text)
                 }
-                if drafts.count > 1 { Chip(text: "Split") }
+                if editor.drafts.count > 1 { Chip(text: "Split") }
             }
             Divider()
             field("Account") {
                 if transaction.isSimple {
                     Menu {
-                        Picker("Account", selection: $accountId) {
-                            ForEach(session.accounts.filter { !$0.archived || $0.id == accountId }) {
+                        Picker("Account", selection: $editor.accountId) {
+                            ForEach(session.accounts.filter { !$0.archived || $0.id == editor.accountId }) {
                                 Text($0.displayName).tag(Int?.some($0.id))
                             }
                         }
@@ -254,10 +235,10 @@ struct TransactionDetailView: View {
             }
             Divider()
             field("Date") {
-                let text = Text(date.formatted(.dateTime.month(.abbreviated).day().year())).foregroundStyle(Theme.text)
+                let text = Text(editor.date.formatted(.dateTime.month(.abbreviated).day().year())).foregroundStyle(Theme.text)
                 if transaction.isSimple {
                     // The design shows the date as plain text; a tap opens the calendar in a popover.
-                    AddDateButton(date: $date) {
+                    AddDateButton(date: $editor.date) {
                         HStack(spacing: 4) { text; editHint("calendar") }
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
@@ -266,13 +247,18 @@ struct TransactionDetailView: View {
                 }
             }
             Divider()
-            field("Note") { TextField("Add a note", text: $note, axis: .vertical).textFieldStyle(.plain).lineLimit(compact ? 1 : 4) }
+            field("Note") { TextField("Add a note", text: $editor.note, axis: .vertical).textFieldStyle(.plain).lineLimit(compact ? 1 : 4) }
             Divider()
-            field("Tags") { TagsField(tags: $tags, compact: compact) }
+            TagsField(tags: $editor.tags, compact: compact, label: Text("Tags").foregroundStyle(Theme.secondary),
+                      labelWidth: labelWidth, rowHeight: rowHeight) { withAnimation { scroll.scrollTo(id: "tags", anchor: .top) } }
+                .id("tags")
+                .zIndex(1)
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 2 : 0)
         .modifier(DetailCard(radius: radius, bordered: compact))
+        // The Mac's suggestion menus hang below the card, over the split and rule cards.
+        .zIndex(1)
     }
 
     /// The Mac shows a small symbol after a field that opens a menu or calendar, as a popup button does. iOS rows read as
@@ -285,14 +271,14 @@ struct TransactionDetailView: View {
     }
 
     private var categoryText: String {
-        if drafts.count > 1 {
-            return drafts.compactMap { draft in session.categories.first { $0.id == draft.categoryId }?.displayName }
+        if editor.drafts.count > 1 {
+            return editor.drafts.compactMap { draft in session.categories.first { $0.id == draft.categoryId }?.displayName }
                 .joined(separator: ", ")
         }
-        return session.categories.first { $0.id == categoryId }?.displayName ?? "Needs a category"
+        return session.categories.first { $0.id == editor.categoryId }?.displayName ?? "Needs a category"
     }
 
-    private var accountText: String { session.accounts.first { $0.id == accountId }?.displayName ?? transaction.account }
+    private var accountText: String { session.accounts.first { $0.id == editor.accountId }?.displayName ?? transaction.account }
 
     private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 10) {
@@ -308,20 +294,14 @@ struct TransactionDetailView: View {
 
     // MARK: Rule and similar
 
-    private var rule: (name: String, category: Category)? {
-        guard transaction.isSimple, !payee.isEmpty else { return nil }
-        guard let category = session.categories.first(where: { $0.id == categoryId }) else { return nil }
-        return (payee, category)
-    }
-
     @ViewBuilder
     private var suggestions: some View {
-        let ruleRow = rule.map { rule in
-            RuleRow(name: rule.name, category: rule.category.displayName, compact: compact, created: ruleCreated) {
-                Task { await createRule(name: rule.name, categoryId: rule.category.id) }
+        let ruleRow = editor.rule(categories: session.categories).map { rule in
+            RuleRow(name: rule.name, category: rule.category.displayName, compact: compact, created: editor.ruleCreated) {
+                Task { await editor.createRule(name: rule.name, categoryId: rule.category.id, api: session.api) }
             }
         }
-        let similarRow = similar.map { SimilarRow(payee: payee, stats: $0, currency: transaction.currency, compact: compact) }
+        let similarRow = editor.similar.map { SimilarRow(payee: editor.payee, stats: $0, currency: transaction.currency, compact: compact) }
         if compact {
             if let ruleRow { ruleRow.padding(.horizontal, 12).padding(.vertical, 10).modifier(DetailCard(radius: radius, bordered: true)) }
             if let similarRow { similarRow.padding(.horizontal, 2) }
@@ -341,77 +321,23 @@ struct TransactionDetailView: View {
 // MARK: Actions
 
 extension TransactionDetailView {
-
-    private func loadExtras() async {
-        let api = session.api
-        if transaction.isSimple, let parts = try? await api.splits(transactionId: transaction.id) {
-            drafts = parts.map { SplitDraft(categoryId: $0.categoryId, amount: abs($0.amount), note: $0.note ?? $0.description ?? "") }
-            savedDrafts = drafts
-        }
-        if let name = transaction.payee, !name.isEmpty {
-            let year = String(transaction.date.prefix(4))
-            let query = TransactionQuery(search: name, startDate: "\(year)-01-01", endDate: "\(year)-12-31", limit: 500)
-            if let page = try? await api.transactions(query) {
-                let same = page.data.filter { $0.payee == name && $0.currency == transaction.currency && $0.isSimple }
-                if same.count > 1 { similar = (same.count, same.map { abs($0.amount) }.reduce(0, +) / Double(same.count)) }
-            }
-        }
-    }
+    private func loadExtras() async { await editor.loadExtras(api: session.api) }
 
     private func save() async {
-        var input = TransactionInput(id: transaction.id)
-        if payee != (transaction.payee ?? "") { input.payee = payee }
-        if note != (transaction.note ?? "") { input.note = note }
-        if tags != (transaction.tags ?? "") { input.tags = tags }
-        if transaction.isSimple {
-            if categoryId != transaction.categoryId { input.categoryId = categoryId }
-            if accountId != transaction.accountId { input.accountId = accountId }
-            if date != transaction.day { input.date = APIDate.string(date) }
-        }
-        await run { try await session.api.updateTransaction(input) }
+        if await editor.save(api: session.api) { onChange() }
     }
 
     private func saveSplits() async {
-        let parts = SplitDraft.inputs(drafts, total: transaction.amount)
-        await run { try await session.api.saveSplits(transactionId: transaction.id, splits: parts) }
-        if error == nil { savedDrafts = drafts }
+        if await editor.saveSplits(api: session.api) { onChange() }
     }
 
     private func clearSplits() async {
-        await run { try await session.api.deleteSplits(transactionId: transaction.id) }
-        if error == nil {
-            drafts = []
-            savedDrafts = []
-        }
-    }
-
-    private func createRule(name: String, categoryId: Int) async {
-        let rule = RuleInput(
-            name: name, conditions: .init(all: [.init(field: "payee", op: "contains", value: .text(name))]),
-            actions: [.init(kind: "set_category", categoryId: categoryId)]
-        )
-        do {
-            try await session.api.createRule(rule)
-            ruleCreated = true
-        } catch {
-            self.error = error.localizedDescription
-        }
+        if await editor.clearSplits(api: session.api) { onChange() }
     }
 
     private func delete() async {
-        await run { try await session.api.deleteTransaction(id: transaction.id) }
-        if error == nil && !embedded { dismiss() }
-    }
-
-    private func run(_ work: () async throws -> some Any) async {
-        saving = true
-        defer { saving = false }
-        do {
-            _ = try await work()
-            error = nil
-            onChange()
-        } catch {
-            self.error = error.localizedDescription
-        }
+        guard await editor.delete(api: session.api) else { return }
+        onChange()
+        if !embedded { dismiss() }
     }
 }

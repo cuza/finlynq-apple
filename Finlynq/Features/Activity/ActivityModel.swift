@@ -46,6 +46,11 @@ nonisolated enum ActivityModel {
         return cycle[index % cycle.count]
     }
 
+    /// The rows' shared value, or nil when they differ (the bulk inspector's "Mixed").
+    static func common(_ rows: [Transaction], _ key: KeyPath<Transaction, Int?>) -> Int? {
+        Set(rows.map { $0[keyPath: key] }).count == 1 ? rows.first?[keyPath: key] : nil
+    }
+
     /// Sorted names of the expense category groups, for `tone`.
     static func expenseGroups(_ categories: [Category]) -> [String] {
         Set(categories.filter { $0.type == "E" }.map(\.group)).sorted()

@@ -140,10 +140,15 @@ struct PushedPageBar<Trailing: View>: ViewModifier {
 /// it, as the iPad boards draw it (iPadLoan, iPadGoal, iPadTax). The system ignores `.inlineLarge` on a page with a
 /// back button and puts a large title under the bar, so there the title is a leading toolbar item over an inline bar
 /// with its own title removed. Large under the bar elsewhere.
+/// With a `logo` (the account page) the title row starts with it and the alias follows the title in grey: in iPad
+/// landscape and on the Mac in the bar; on narrower columns the bar is inline without a title and the page draws the
+/// header itself (Account.dc.html).
 private struct PushedPageTitle: ViewModifier {
     @Environment(\.layoutWidth) private var width
     let title: String
     let subtitle: String?
+    var alias: String?
+    var logo: AnyView?
     /// The page's width. The title gets at most half of it, so the trailing buttons keep their room and a long
     /// account name or payee truncates instead of running under them.
     @State private var pageWidth: CGFloat = 0
@@ -155,8 +160,8 @@ private struct PushedPageTitle: ViewModifier {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
             .navigationTitle(title)
-            .toolbarTitleDisplayMode(wide ? .inline : .large)
-            .toolbar(removing: wide ? .title : nil)
+            .toolbarTitleDisplayMode(wide || logo != nil ? .inline : .large)
+            .toolbar(removing: wide || logo != nil ? .title : nil)
             .toolbar {
                 if wide {
                     ToolbarItem(placement: .topBarLeading) {
@@ -172,14 +177,34 @@ private struct PushedPageTitle: ViewModifier {
                 }
             }
         #else
-        content.navigationTitle(title)
+        content
+            .navigationTitle(title)
+            .toolbar(removing: logo != nil ? .title : nil)
+            .toolbar {
+                // MacAccount.dc.html: the logo, the name and the alias in grey.
+                if let logo {
+                    ToolbarItem(placement: .navigation) {
+                        HStack(spacing: 8) {
+                            logo
+                            Text.account(title, alias: alias, aliasFont: .system(size: 15)).font(.system(size: 15, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                    }
+                    .sharedBackgroundHidden()
+                }
+            }
         #endif
     }
 
     private func titleRow(subtitle: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title).font(.largeTitle.bold()).foregroundStyle(Theme.text).layoutPriority(1)
-            if let subtitle { Text(subtitle).foregroundStyle(Theme.secondary).fixedSize() }
+        HStack(spacing: 12) {
+            logo
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text.account(title, alias: alias, aliasFont: .title2).font(.largeTitle.bold()).foregroundStyle(Theme.text)
+                    .layoutPriority(1)
+                if let subtitle { Text(subtitle).foregroundStyle(Theme.secondary).fixedSize() }
+            }
         }
         .lineLimit(1)
     }
@@ -205,8 +230,10 @@ extension View {
     /// A pushed page's title, with `subtitle` beside it in iPad landscape. Off for an embedded pane, so it doesn't
     /// replace its host's title.
     @ViewBuilder
-    func pushedPageTitle(_ title: String, subtitle: String? = nil, enabled: Bool = true) -> some View {
-        if enabled { modifier(PushedPageTitle(title: title, subtitle: subtitle)) } else { self }
+    func pushedPageTitle(
+        _ title: String, subtitle: String? = nil, enabled: Bool = true, alias: String? = nil, logo: AnyView? = nil
+    ) -> some View {
+        if enabled { modifier(PushedPageTitle(title: title, subtitle: subtitle, alias: alias, logo: logo)) } else { self }
     }
 
     /// A page's own toolbar action (New goal, Add bill, Edit) as text on iOS, as the boards draw it, so it doesn't

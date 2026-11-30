@@ -4,13 +4,19 @@ nonisolated enum AppRoute: Hashable, Codable {
     case home, activity, review, budget, bills, goals, accounts, investments, debts, insights
     case account(Int), transaction(Int), category(Int), goal(Int), holding(String), loan(Int)
     case statement, netWorth, tax, calendar, applePay, categories
+    /// Settings > Payees & tags.
+    case payeesTags
     /// One category's transactions from `start` through `end`, `YYYY-MM-DD`.
     case categorySpending(Int, start: String, end: String)
+    /// Activity on this month with its Uncategorized filter on.
+    case uncategorized
+    /// Home's "Show all" list of what needs attention.
+    case attention
 
     var title: String {
         switch self {
         case .home: "Home"
-        case .activity: "Activity"
+        case .activity, .uncategorized: "Activity"
         case .review: "Review"
         case .budget: "Budget"
         case .bills: "Bills"
@@ -31,6 +37,8 @@ nonisolated enum AppRoute: Hashable, Codable {
         case .calendar: "Calendar"
         case .applePay: "Apple Pay"
         case .categories: "Categories"
+        case .payeesTags: "Payees & tags"
+        case .attention: "Needs attention"
         }
     }
 }

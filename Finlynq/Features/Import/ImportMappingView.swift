@@ -91,8 +91,8 @@ struct ImportMappingView: View {
     private var pickerWidth: CGFloat { layout == .compact ? 122 : 150 }
 
     private func columnRow(_ index: Int, header: String) -> some View {
-        let field = index < draft.fields.count ? draft.fields[index] : .skip
-        let detected = model.detected.flatMap { index < $0.fields.count ? $0.fields[index] : nil } ?? .skip
+        let field = draft.field(at: index)
+        let detected = model.detected?.field(at: index) ?? .skip
         let changed = field != detected
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
@@ -134,12 +134,7 @@ struct ImportMappingView: View {
     }
 
     private func fieldBinding(_ index: Int) -> Binding<ImportColumns.Field> {
-        Binding {
-            index < draft.fields.count ? draft.fields[index] : .skip
-        } set: { field in
-            while draft.fields.count <= index { draft.fields.append(.skip) }
-            draft.fields[index] = field
-        }
+        Binding { draft.field(at: index) } set: { draft.set($0, at: index) }
     }
 
     // MARK: Options and preview
@@ -165,7 +160,6 @@ struct ImportMappingView: View {
 
     private var previewCard: some View {
         let read = read
-        let incoming = read.rows.filter { $0.amount > 0 }.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Preview").font(.system(size: 15, weight: .bold))
@@ -178,20 +172,11 @@ struct ImportMappingView: View {
                     .foregroundStyle(Theme.text)
                     .overlay(alignment: .bottom) { Rectangle().fill(Theme.fill).frame(height: 1) }
             }
-            Group {
-                if read.rows.isEmpty {
-                    Label(draft.isReady ? "No rows could be read" : "Pick a date column and an amount column",
-                          systemImage: "exclamationmark.circle").foregroundStyle(Theme.warning)
-                } else if read.unread == 0 {
-                    Label("All \(read.rows.count) rows read: \(read.rows.count - incoming) out, \(incoming) in", systemImage: "checkmark")
-                        .foregroundStyle(Theme.positive)
-                } else {
-                    Label("\(read.rows.count) of \(read.rows.count + read.unread) rows read. \(read.unread) have no date or amount.",
-                          systemImage: "exclamationmark.circle").foregroundStyle(Theme.warning)
-                }
-            }
-            .font(.subheadline.weight(.semibold)).padding(.vertical, 12)
-            .accessibilityIdentifier("importMappingStatus")
+            let status = draft.status(records)
+            Label(status.text, systemImage: status.warning ? "exclamationmark.circle" : "checkmark")
+                .foregroundStyle(status.warning ? Theme.warning : Theme.positive)
+                .font(.subheadline.weight(.semibold)).padding(.vertical, 12)
+                .accessibilityIdentifier("importMappingStatus")
         }
         .padding(.horizontal, 16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

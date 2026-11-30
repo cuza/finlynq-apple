@@ -1,6 +1,6 @@
 import Foundation
 
-// Settings, sign-in and first-run calls. Shapes are in docs/api-reference.md and the server's route files.
+// Settings, sign-in and first-run calls. Shapes follow the server's route files.
 
 extension APIClient {
     /// Turns a rule on or off. `PUT /api/rules` leaves the fields it isn't sent unchanged.

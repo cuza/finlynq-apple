@@ -110,7 +110,7 @@ nonisolated enum WealthModel {
         let total = holdings.reduce(0) { $0 + max($1.marketValueDisplay, 0) }
         guard total > 0 else { return [] }
         return holdings.filter { $0.marketValueDisplay > 0 }.sorted { $0.marketValueDisplay > $1.marketValueDisplay }
-            .prefix(limit).map { Slice(id: $0.key, name: $0.symbol ?? $0.name, share: $0.marketValueDisplay / total) }
+            .prefix(limit).map { Slice(id: $0.key, name: $0.title, share: $0.marketValueDisplay / total) }
     }
 
     /// The factor that turns a series in the server's currency into the display currency: today's display value over
@@ -414,7 +414,7 @@ nonisolated enum WealthModel {
         let header = "Symbol,Name,Shares,Avg cost,Price,Value,Day %,Unrealized,Realized,Dividends,Total return %,Of portfolio %"
         let lines = holdings.map { row in
             [
-                CSV.text(row.symbol ?? ""), CSV.text(row.name), number(row.totalQty, digits: 4),
+                CSV.text(row.symbol?.readable ?? ""), CSV.text(row.name.readable ?? ""), number(row.totalQty, digits: 4),
                 number(row.avgCostDisplay), number(row.currentPriceDisplay), number(row.marketValueDisplay), number(row.dayChangePct),
                 number(row.unrealizedGainDisplay), number(row.realizedGainDisplay), number(row.dividendsDisplay),
                 number(row.totalReturnPct), number(row.pctOfPortfolio)
@@ -427,12 +427,14 @@ nonisolated enum WealthModel {
 extension WealthModel {
     /// The line under a cash account on wider columns: "Balanced with the bank on Nov 8", "Off by $12.40 from the bank
     /// on Nov 8", or the latest money in: "$500.00 transfer in on Nov 7", "$3,200.00 from Acme on Nov 1".
-    static func cashNote(check: BalanceSummary?, latestIn: Transaction?) -> String? {
+    /// `short` is iPadAccounts.dc.html's form of the balanced line, "Matches bank, Nov 8", so it fits on one line beside
+    /// two amounts.
+    static func cashNote(check: BalanceSummary?, latestIn: Transaction?, short: Bool = false) -> String? {
         let day = Date.FormatStyle.dateTime.month(.abbreviated).day()
         if let check, check.bankSideLatest != nil, let date = check.anchorDate {
             // The server's "balanced" status counts even when it sends no delta.
             if check.status == "balanced" || check.delta.map({ abs($0) < 0.005 }) == true {
-                return "Balanced with the bank on \(date.formatted(day))"
+                return short ? "Matches bank, \(date.monthDay)" : "Balanced with the bank on \(date.formatted(day))"
             }
             if let delta = check.delta {
                 return "Off by \(abs(delta).money(check.currency)) from the bank on \(date.formatted(day))"
@@ -459,8 +461,9 @@ extension WealthModel {
 
 extension WealthModel {
     /// The cash section's title: the accounts' own group ("Banks") when they share one, so Accounts names it as Net
-    /// worth, Setup and the account page do. "Cash" for a mix of groups.
+    /// worth, Setup and the account page do. "Cash" for a mix of groups, or a group that is still encrypted.
     nonisolated static func cashTitle(_ balances: [Dashboard.Balance]) -> String {
-        Set(balances.map(\.accountGroup)).count == 1 ? balances[0].accountGroup : "Cash"
+        let groups = Set(balances.map(\.shownGroup))
+        return groups.count == 1 && groups.first != "" ? balances[0].shownGroup : "Cash"
     }
 }

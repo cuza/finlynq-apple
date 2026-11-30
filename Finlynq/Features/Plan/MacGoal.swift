@@ -3,7 +3,8 @@ import SwiftUI
 
 /// MacGoal.dc.html: the progress ring with what is left to go, the pace, when that pace reaches the target and the
 /// target date, a year of the linked accounts' balance against the target, the linked accounts and what was added each
-/// month. Edit and Mark Complete are in the toolbar (GoalDetailView).
+/// month. Edit and Mark Complete are in the toolbar (GoalDetailView). A growth goal (MacGoalGrowth.dc.html) charts and
+/// counts what the accounts gained since its start date, with each account's balance then and now.
 struct MacGoal: View {
     let page: GoalDetailView
     let goal: Goal
@@ -15,11 +16,22 @@ struct MacGoal: View {
     private var today: Date { Fixtures.today }
     private var amounts: GoalModel.Amounts { GoalModel.amounts(goal) }
     private var currency: String { amounts.currency }
+    private var start: Date? { GoalModel.startDate(goal) }
+    /// The linked balance, or a growth goal's growth since its start date.
+    private var series: [(Date, Double)]? { data.balance.map { GoalModel.growthSeries($0, goal: goal) } }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(subtitle).foregroundStyle(Theme.secondary)
+                HStack(spacing: 10) {
+                    if let start {
+                        Label("Growth since \(start.formatted(.dateTime.month(.abbreviated).day().year()))",
+                              systemImage: "chart.line.uptrend.xyaxis")
+                            .font(.callout.weight(.semibold)).foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 8).padding(.vertical, 2).background(Theme.accentTint, in: Capsule())
+                    }
+                    Text(subtitle).foregroundStyle(Theme.secondary)
+                }
                 totals
                 HStack(alignment: .top, spacing: 14) {
                     balanceCard
@@ -46,7 +58,8 @@ struct MacGoal: View {
 
     private var totals: some View {
         let deadline = GoalStyle.deadline(goal)
-        let pace = data.balance.map { GoalModel.monthlyPace($0, today: today) }
+        let pace = start.map { GoalModel.growthPace(growth: amounts.current, start: $0, today: today) }
+            ?? data.balance.map { GoalModel.monthlyPace($0, today: today) }
         let projected = pace.flatMap {
             GoalModel.projectedDate(current: amounts.current, target: amounts.target, monthlyPace: $0, today: today)
         }
@@ -56,18 +69,26 @@ struct MacGoal: View {
         }
         return HStack(spacing: 12) {
             ring.frame(width: 390)
-            tile("Your pace", pace.map { $0.wholeMoney(currency) } ?? "\u{2013}", detail: "A month, last 6 months",
+            tile("Your pace", pace.map { $0.wholeMoney(currency) } ?? "\u{2013}",
+                 detail: "A month, " + (start.map { "since \($0.monthDay)" } ?? "last 6 months"),
                  color: (pace ?? 0) > 0 ? Theme.positive : Theme.text)
             tile("At this pace", projected?.monthYear ?? "Not moving", detail: projection.text, detailColor: projection.color)
-            tile("Target date", deadline?.monthYear ?? "None",
-                 detail: needed.map { "\($0.wholeMoney(currency)) a month needed" } ?? "Set one to see what's needed")
+            if let start, let now = goal.balanceNow {
+                // The start balance is the closing balance the day before the start date.
+                let before = Calendar(identifier: .gregorian).date(byAdding: .day, value: -1, to: start) ?? start
+                tile("Balance now", GoalModel.shown(now, goal).wholeMoney(currency),
+                     detail: goal.startAmount.map { "\(GoalModel.shown($0, goal).wholeMoney(currency)) at the start, \(before.monthDay)" })
+            } else {
+                tile("Target date", deadline?.monthYear ?? "None",
+                     detail: needed.map { "\($0.wholeMoney(currency)) a month needed" } ?? "Set one to see what's needed")
+            }
         }
         // Every tile as tall as the ring's.
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private var ring: some View {
-        let fraction = amounts.target > 0 ? min(amounts.current / amounts.target, 1) : 0
+        let fraction = min(amounts.fraction, 1)
         return Card(padding: 14) {
             HStack(spacing: 18) {
                 ZStack {
@@ -82,7 +103,8 @@ struct MacGoal: View {
                     Text("To go").fontWeight(.medium).foregroundStyle(Theme.secondary)
                     Text(max(amounts.target - amounts.current, 0).wholeMoney(currency))
                         .font(.system(size: 28, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                    Text("\(amounts.current.wholeMoney(currency)) saved of \(amounts.target.wholeMoney(currency))")
+                    Text(GoalModel.growthLine(goal)
+                        ?? "\(amounts.current.wholeMoney(currency)) saved of \(amounts.target.wholeMoney(currency))")
                         .foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
@@ -112,25 +134,36 @@ struct MacGoal: View {
         return Card(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    Text("Balance").fontWeight(.bold)
+                    Text(start.map { "Growth since \($0.monthDay)" } ?? "Balance").fontWeight(.bold)
                     Spacer()
-                    if !debt { Text("Target \(amounts.target.wholeMoney(currency))").foregroundStyle(Theme.secondary) }
-                    if let balance = data.balance, balance.count > 1, let first = balance.first, let last = balance.last {
-                        let change = last.1 - first.1
-                        let span = HomeModel.sinceLabel(first: first.0, last: last.0, period: "1y") ?? "in 12 months"
+                    if !debt {
+                        Text("Target \(start == nil ? "" : "+")\(amounts.target.wholeMoney(currency))").foregroundStyle(Theme.secondary)
+                    }
+                    if let balance = series, balance.count > 1, let first = balance.first, let last = balance.last {
+                        let change = start == nil ? last.1 - first.1 : last.1
+                        let months = max(GoalModel.months(from: first.0, to: last.0), 1)
+                        let span = start == nil ? HomeModel.sinceLabel(first: first.0, last: last.0, period: "1y") ?? "in 12 months"
+                            : "in \(months) \(months == 1 ? "month" : "months")"
                         Text("\(HomeModel.signedChange(change, percent: nil, currency: currency)) \(span)")
                             .fontWeight(.semibold).foregroundStyle(change >= 0 ? Theme.positive : Theme.negative)
                     }
                 }
-                if let balance = data.balance, balance.count > 1, let first = balance.first, let last = balance.last {
+                if let balance = series, balance.count > 1, let first = balance.first, let last = balance.last {
                     // One label a month: more than the months shown repeats them.
                     let months = max(GoalModel.months(from: first.0, to: last.0), 1)
+                    let target = GoalModel.chartTarget(goal, balanceNow: last.1)
                     TimeSeriesChart(
                         points: balance.map { ValuePoint(day: $0.0, value: $0.1) }, color: GoalStyle.color(goal), height: 340,
                         xAxis: .months(months), currency: currency, fillOpacity: 0.12,
-                        target: debt ? nil : (amounts.target, "\(amounts.target.wholeMoney(currency)) target")
+                        target: debt ? nil : (target, "\(target.wholeMoney(currency)) target")
                     )
-                    .accessibilityLabel("Balance over the last year")
+                    .accessibilityLabel(start == nil ? "Balance over the last year" : "Growth since the start date")
+                    if let start {
+                        let before = Calendar(identifier: .gregorian).date(byAdding: .day, value: -1, to: start) ?? start
+                        Text("Money already in these accounts on \(before.monthDay), or saved there for other goals, isn't counted. "
+                            + "Deposits and market gains both count.")
+                            .font(.callout).foregroundStyle(Theme.secondary)
+                    }
                 } else if data.balance == nil {
                     InlineError(message: "Couldn't load the balance history", retry: retry)
                 } else {
@@ -154,20 +187,28 @@ struct MacGoal: View {
                             let symbol = Icons.account(group: account.group, isLiability: account.type == "L",
                                                        isInvestment: account.isInvestment)
                             IconTile(symbol: symbol, tint: Theme.positive, background: Theme.positiveTint, size: 30)
+                            let now = data.accountBalances[account.id]
+                            // A growth goal's account shows its balance then and now, and what it gained.
+                            let then = start == nil ? nil : data.startBalances[account.id]
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(account.displayName).fontWeight(.semibold)
-                                Text(account.group).font(.caption).foregroundStyle(Theme.secondary)
+                                let change = then.map { "\($0.wholeMoney(currency)) then \u{00B7} \((now ?? 0).wholeMoney(currency)) now" }
+                                Text(change ?? account.group)
+                                    .font(.caption).foregroundStyle(Theme.secondary)
                             }
                             Spacer()
-                            if let balance = data.accountBalances[account.id] {
-                                Text(balance.wholeMoney(currency)).fontWeight(.semibold).monospacedDigit()
+                            if let then, let now {
+                                Text(HomeModel.signedChange(now - then, percent: nil, currency: currency)).fontWeight(.semibold)
+                                    .foregroundStyle(now >= then ? Theme.positive : Theme.negative).monospacedDigit()
+                            } else if let now {
+                                Text(now.wholeMoney(currency)).fontWeight(.semibold).monospacedDigit()
                             }
                         }
                         .padding(.vertical, 8).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
-                if !data.sharing.isEmpty {
+                if !data.sharing.isEmpty && start == nil {
                     SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too.")
                         .padding(.top, 6)
                 }
@@ -179,11 +220,12 @@ struct MacGoal: View {
 
     @ViewBuilder
     private var addedCard: some View {
-        let changes = Array(data.balance.map { GoalStyle.monthlyChanges($0).prefix(6) } ?? [])
+        let changes = Array(series.map { GoalStyle.monthlyChanges($0).prefix(6) } ?? [])
         if !changes.isEmpty {
             Card(padding: 14) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(GoalModel.isDebt(goal) ? "Paid down each month" : "Added each month").fontWeight(.bold).padding(.bottom, 8)
+                    let title = start != nil ? "Growth each month" : GoalModel.isDebt(goal) ? "Paid down each month" : "Added each month"
+                    Text(title).fontWeight(.bold).padding(.bottom, 8)
                     ForEach(changes, id: \.month) { item in
                         Divider()
                         HStack {

@@ -32,6 +32,7 @@ extension AccountDetailView {
                 Text("Balance after each day").font(.footnote).foregroundStyle(Theme.secondary)
             }
             .padding(.horizontal, 18).frame(height: 48)
+            PendingChargesGroup(charges: data.pending, currency: data.balance.currency, today: data.today, style: .wide)
             if data.rowsFailed {
                 InlineError(message: "Couldn't load transactions") { reload() }.padding(16)
             } else if groups.isEmpty {

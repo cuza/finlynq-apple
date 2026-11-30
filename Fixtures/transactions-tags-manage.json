@@ -1,0 +1,69 @@
+{
+  "success": true,
+  "data": {
+    "tags": [
+      {
+        "key": "family",
+        "name": "family",
+        "count": 64,
+        "lastDate": "2026-11-09"
+      },
+      {
+        "key": "weekly",
+        "name": "weekly",
+        "count": 48,
+        "lastDate": "2026-11-09"
+      },
+      {
+        "key": "tax-2025",
+        "name": "tax-2025",
+        "count": 22,
+        "lastDate": "2026-04-28"
+      },
+      {
+        "key": "vacation",
+        "name": "vacation",
+        "count": 12,
+        "lastDate": "2026-08-19"
+      },
+      {
+        "key": "work",
+        "name": "work",
+        "count": 9,
+        "lastDate": "2026-11-03"
+      },
+      {
+        "key": "business",
+        "name": "business",
+        "count": 7,
+        "lastDate": "2026-10-21"
+      },
+      {
+        "key": "old-trip",
+        "name": "old-trip",
+        "count": 6,
+        "lastDate": "2026-03-14"
+      },
+      {
+        "key": "Vacation",
+        "name": "Vacation",
+        "count": 3,
+        "lastDate": "2026-07-30"
+      },
+      {
+        "key": "vacations",
+        "name": "vacations",
+        "count": 1,
+        "lastDate": "2026-07-02"
+      }
+    ],
+    "groups": [
+      [
+        "vacation",
+        "Vacation",
+        "vacations"
+      ]
+    ],
+    "locked": false
+  }
+}

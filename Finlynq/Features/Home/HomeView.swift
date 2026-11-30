@@ -9,6 +9,9 @@ struct HomeView: View {
     @State private var data: HomeData?
     @State private var error: String?
     @State private var period = "1y"
+    /// The server's attention items. Loaded apart from `data` so Home's own rows show first; a failed load keeps
+    /// the last list (empty at first).
+    @State private var spotlight: [SpotlightItem] = []
     @Environment(\.showSettings) private var showSettings
 
     /// Everything Home shows. Only the dashboard is required: the rest degrades to empty.
@@ -48,9 +51,20 @@ struct HomeView: View {
         }
         .background(Theme.page)
         .navigationTitle("Home")
-        .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
+        .navigationDestination(for: AppRoute.self) { route in
+            RouteDestination(route: route, attention: attention?.all) {
+                async let home: Void = load()
+                async let server: Void = loadSpotlight()
+                _ = await (home, server)
+            }
+        }
         .task(id: session.revision) { await load() }
-        .refreshable { await load() }
+        .task(id: session.revision) { await loadSpotlight() }
+        .refreshable {
+            async let home: Void = load()
+            async let server: Void = loadSpotlight()
+            _ = await (home, server)
+        }
         .onChange(of: period) { Task { await reloadHistory() } }
         #if os(macOS)
         .toolbar {
@@ -76,7 +90,8 @@ struct HomeView: View {
         let currency = session.currency
         let bills = HomeModel.billsThisWeek(data.bills, budget: data.budget, loanPayers: data.loanPayers, today: data.today)
         let netWorth = NetWorthCard(layout: layout, portrait: portrait, data: data, period: $period, currency: currency, retry: retry)
-        let attention = NeedsAttentionCard(items: attentionItems(data, bills: bills), layout: layout)
+        let rows = attentionRows(data, bills: bills)
+        let attention = NeedsAttentionCard(items: rows.card, total: rows.all.count, layout: layout)
         let budget = BudgetCard(layout: layout, portrait: portrait, budget: data.budget, today: data.today, currency: currency)
         let billsCard = BillsCard(
             layout: layout, bills: bills, today: data.today, currency: currency,
@@ -122,12 +137,28 @@ struct HomeView: View {
         }
     }
 
-    private func attentionItems(_ data: HomeData, bills: [Bill]) -> [AttentionItem] {
+    /// The card's rows (at most `HomeModel.attentionLimit`) and the "Show all" page's. The page lists every budget
+    /// warning, and on the phone also the bills row, which iPad and Mac show in their own card.
+    private func attentionRows(_ data: HomeData, bills: [Bill]) -> (card: [AttentionItem], all: [AttentionItem]) {
         let reviewAccount = review.accountId.flatMap { id in data.dashboard.balances.first { $0.accountId == id }?.name }
-        return HomeModel.attention(
-            stagedCount: review.count, budget: data.budget, bills: bills, today: data.today, currency: session.currency,
-            reviewAccount: reviewAccount, wide: layout != .phone, trailing: portrait
-        ) + [HomeModel.applePayItem(ApplePayCapture.store.items)].compactMap(\.self)
+        let applePay = [HomeModel.applePayItem(ApplePayCapture.store.items)].compactMap(\.self)
+        func rows(everyWarning: Bool, trailing: Bool) -> [AttentionItem] {
+            let local = HomeModel.attention(
+                stagedCount: review.count, budget: data.budget, bills: bills, today: data.today, currency: session.currency,
+                reviewAccount: reviewAccount, wide: layout != .phone, trailing: trailing, everyWarning: everyWarning
+            ) + applePay
+            return HomeModel.merge(local, spotlight: spotlight, bills: bills, today: data.today, currency: session.currency)
+        }
+        let card = rows(everyWarning: false, trailing: portrait).prefix(HomeModel.attentionLimit)
+        return (Array(card), rows(everyWarning: true, trailing: false))
+    }
+
+    /// The "Show all" page's rows, for the destination. Nil until Home has loaded.
+    private var attention: (card: [AttentionItem], all: [AttentionItem])? {
+        data.map { data in
+            let bills = HomeModel.billsThisWeek(data.bills, budget: data.budget, loanPayers: data.loanPayers, today: data.today)
+            return attentionRows(data, bills: bills)
+        }
     }
 
     /// Two columns when the column has room (DuoInnerHome), else one (iPadPHome).
@@ -175,6 +206,11 @@ struct HomeView: View {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    private func loadSpotlight() async {
+        guard let items = await optionalLoad("spotlight", { try await session.api.spotlight() }), !Task.isCancelled else { return }
+        spotlight = items
     }
 
     private func retry() { Task { await reloadHistory() } }

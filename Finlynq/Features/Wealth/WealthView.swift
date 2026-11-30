@@ -83,8 +83,8 @@ struct WealthView: View {
         let rich = width != .compact
         let netWorth = NetWorthSplitCard(dashboard: data.dashboard, history: data.netWorth, currency: currency, whole: rich)
         let investments = InvestmentsSummaryCard(data: data, currency: currency, precise: rich) { Task { await load() } }
-        let cash = CashSection(balances: WealthModel.cash(data.dashboard.balances), notes: data.cashNotes, currency: currency, icons: rich)
-        let debts = DebtsSection(data: data, currency: currency, icons: rich) { Task { await load() } }
+        let cash = CashSection(balances: WealthModel.cash(data.dashboard.balances), notes: data.cashNotes, currency: currency)
+        let debts = DebtsSection(data: data, currency: currency) { Task { await load() } }
         if isWide {
             WealthWideLayout(data: data) { Task { await load() } }
         } else {
@@ -109,13 +109,7 @@ struct WealthView: View {
         let payments = await latestIn
         var notes: [Int: String] = [:]
         for id in ids {
-            // iPadAccounts.dc.html: the short form, so the note fits on one line beside two amounts.
-            if isWide && !macDesign, let check = checks[id], let date = check.anchorDate, check.bankSideLatest != nil,
-               check.status == "balanced" || check.delta.map({ abs($0) < 0.005 }) == true {
-                notes[id] = "Matches bank, \(date.monthDay)"
-            } else {
-                notes[id] = WealthModel.cashNote(check: checks[id], latestIn: payments[id])
-            }
+            notes[id] = WealthModel.cashNote(check: checks[id], latestIn: payments[id], short: isWide && !macDesign)
         }
         return notes
     }
@@ -140,7 +134,7 @@ struct WealthView: View {
             }
             if let loaded = await loans { next.loans = loaded } else { next.failed.insert("loans") }
             next.netWorth = await history?.series ?? []
-            let cards = WealthModel.debts(dashboard.balances).filter { card in !next.loans.contains { $0.accountId == card.accountId } }
+            let cards = WealthModel.cards(dashboard.balances, loans: next.loans)
             next.cardPayments = await api.lastPayments(accountIds: cards.map(\.accountId))
             if width != .compact { next.cashNotes = await cashNotes(WealthModel.cash(dashboard.balances).map(\.accountId)) }
             data = next
@@ -298,20 +292,18 @@ struct CashSection: View {
     let balances: [Dashboard.Balance]
     let notes: [Int: String]
     let currency: String
-    let icons: Bool
 
     var body: some View {
         if !balances.isEmpty {
             VStack(spacing: 8) {
                 WealthSectionHeader(title: WealthModel.cashTitle(balances)) {
-                    Text(balances.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: balances.map(\.currency)))
+                    Text(WealthModel.total(balances).total(currency, over: balances.map(\.currency)))
                         .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.secondary)
                 }
                 Card(padding: 0) {
                     DividedRows(items: balances) { balance in
                         NavigationLink(value: AppRoute.account(balance.accountId)) {
-                            AccountLine(name: balance.name, detail: notes[balance.accountId], amount: balance.balance,
-                                        currency: balance.currency, icon: icons ? Self.icon(balance) : nil)
+                            AccountLine(balance: balance, detail: notes[balance.accountId])
                         }
                         .buttonStyle(.plain)
                     }
@@ -325,14 +317,13 @@ struct CashSection: View {
 private struct DebtsSection: View {
     let data: WealthView.WealthData
     let currency: String
-    let icons: Bool
     let retry: () -> Void
 
     var body: some View {
         let debts = WealthModel.debts(data.dashboard.balances)
         if !debts.isEmpty {
             VStack(spacing: 8) {
-                let owed = debts.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: debts.map(\.currency))
+                let owed = WealthModel.total(debts).total(currency, over: debts.map(\.currency))
                 WealthSectionHeader(title: "Debts \u{00B7} " + owed) {
                     NavigationLink("Payoff plan", value: AppRoute.debts)
                         .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
@@ -358,54 +349,39 @@ private struct DebtsSection: View {
                 let payment = WealthModel.paymentLabel(loan, short: true)
                 let payoff = loan.payoffDate.flatMap(APIDate.parse)
                 let payoffText = payoff.map { "paid off \($0.monthYear)" } ?? "no payoff date"
-                AccountLine(
-                    name: loan.displayName, detail: "\(payment) \u{00B7} \(payoffText)",
-                    amount: balance.balance, currency: balance.currency,
-                    icon: icons ? (DebtsView.symbol(loan), Theme.warning) : nil
-                )
+                AccountLine(balance: balance, name: loan.displayName, detail: "\(payment) \u{00B7} \(payoffText)")
                 ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 6)
-                    .padding(.leading, icons ? 48 : 0).padding(.bottom, 14)
+                    .padding(.leading, 48).padding(.bottom, 14)
             } else {
-                AccountLine(
-                    name: balance.name, detail: data.cardPayments[balance.accountId].map(WealthModel.lastPaidText),
-                    amount: balance.balance, currency: balance.currency, icon: icons ? ("creditcard", Theme.accent) : nil
-                )
+                AccountLine(balance: balance, detail: data.cardPayments[balance.accountId].map(WealthModel.lastPaidText))
             }
         }
     }
 }
 
-/// An account row: bold name with an optional grey detail line, and the balance (converted, over the account's own
-/// currency when they differ).
+/// An account row (Wealth.dc.html): the logo, the bold name with its alias in grey and an optional grey detail line,
+/// and the balance (converted, over the account's own currency when they differ).
 struct AccountLine: View {
-    let name: String
+    let balance: Dashboard.Balance
+    /// The loan's name for a loan row; the account's name otherwise.
+    var name: String?
     let detail: String?
-    let amount: Double
-    let currency: String
-    /// A tile before the name on wider columns (iPadPAccounts.dc.html).
-    var icon: (symbol: String, tint: Color)?
 
     var body: some View {
+        let name = name ?? balance.name
         HStack(spacing: 12) {
-            if let icon { IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 36) }
+            AccountLogo(balance, name: name)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text.account(name, alias: balance.shownAlias, aliasFont: .subheadline)
+                    .font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2) }
             }
             Spacer(minLength: 8)
-            RowAmount(amount: amount, currency: currency, font: .body.weight(.semibold))
+            RowAmount(amount: balance.balance, currency: balance.currency, font: .body.weight(.semibold))
         }
         .padding(.vertical, detail == nil ? 14 : 12)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-    }
-}
-
-extension CashSection {
-    /// A cash account's tile: a dollar sign for savings, the bank building otherwise (iPadPAccounts.dc.html).
-    static func icon(_ balance: Dashboard.Balance) -> (symbol: String, tint: Color) {
-        "\(balance.name) \(balance.accountGroup)".lowercased().contains("saving")
-            ? ("dollarsign.circle", Theme.positive) : ("building.columns", Theme.accent)
     }
 }
 
@@ -467,10 +443,9 @@ struct AddAccountSheet: View {
         saving = true
         defer { saving = false }
         do {
-            try await session.api.createAccount(AccountInput(
-                name: name.trimmingCharacters(in: .whitespaces), type: type, group: group.trimmingCharacters(in: .whitespaces),
-                currency: currency.trimmingCharacters(in: .whitespaces).uppercased(), isInvestment: type == "A" && isInvestment
-            ))
+            try await session.api.createAccount(
+                WealthModel.accountInput(name: name, type: type, group: group, currency: currency, isInvestment: isInvestment)
+            )
             await session.didSave()
             dismiss()
         } catch {

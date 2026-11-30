@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// The Mac Settings window (Command-comma), per MacSettings.dc.html: General, Accounts & Data, Categories
-/// (MacCategories.dc.html), Import and Security tabs with labels right-aligned beside their controls. The Import tab
-/// has the full rules editor.
+/// (MacCategories.dc.html), Payees & Tags (MacPayeesTags.dc.html), Import and Security tabs with labels right-aligned
+/// beside their controls. The Import tab has the full rules editor.
 struct MacSettingsView: View {
     @Environment(Session.self) private var session
     @State private var tab = MacSettingsView.firstTab
@@ -13,7 +13,7 @@ struct MacSettingsView: View {
         // settings-<tab>[:<id>] debug routes open on that tab.
         if let name = DebugRoute.current?.name, name.hasPrefix("settings-"),
            let tab = name.dropFirst("settings-".count).split(separator: ":").first,
-           ["general", "data", "categories", "import", "security"].contains(String(tab)) { return String(tab) }
+           ["general", "data", "categories", "payees", "import", "security"].contains(String(tab)) { return String(tab) }
         #endif
         return "general"
     }
@@ -25,6 +25,7 @@ struct MacSettingsView: View {
             Tab("General", systemImage: "gearshape", value: "general") { gated { MacGeneralTab() } }
             Tab("Accounts & Data", systemImage: "tray.full", value: "data") { gated { MacDataTab() } }
             Tab("Categories", systemImage: "square.grid.2x2", value: "categories") { gated { MacCategoriesTab() } }
+            Tab("Payees & Tags", systemImage: "tag", value: "payees") { gated { MacPayeesTagsTab() } }
             Tab("Import", systemImage: "square.and.arrow.down", value: "import") { gated { MacImportTab() } }
             Tab("Security", systemImage: "lock", value: "security") { gated { MacSecurityTab() } }
         }

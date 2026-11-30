@@ -3,7 +3,7 @@ import SwiftUI
 
 /// MacCategory.dc.html: what is left this month beside the budget, this month against the usual and the monthly
 /// average, then a year of monthly spending and the month's transactions, with the top payees and the 3-month average
-/// in a side column. The Budget menu in the toolbar (CategoryDetailView's) edits, averages or clears the budget.
+/// in a side column, and the line's budget rules. The Budget popover in the toolbar edits the month's budget.
 struct MacCategory: View {
     let page: CategoryDetailView
     let data: CategoryDetailView.Data
@@ -12,6 +12,9 @@ struct MacCategory: View {
     @State private var sortOrder = [KeyPathComparator(\Transaction.date, order: .reverse)]
     @Environment(\.openTransaction) private var openTransaction
     @State private var showsTransactions = false
+    @State private var showsRules = false
+
+    private var lineData: BudgetLineData { BudgetLineData(line: figures.line, rules: figures.rules) }
 
     private var currency: String { page.currency }
 
@@ -26,6 +29,7 @@ struct MacCategory: View {
                     }
                     VStack(spacing: 14) {
                         page.payeesCard(data)
+                        ruleCard
                         averageCard
                     }
                     .frame(width: 320)
@@ -38,27 +42,33 @@ struct MacCategory: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                MacBudgetButton(categoryId: page.categoryId, name: page.category?.displayName ?? "Category", month: page.month,
+                                data: lineData)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button("Show Transactions", systemImage: "list.bullet") { showsTransactions = true }.pageActionLabel()
             }
+        }
+        .sheet(isPresented: $showsRules) {
+            MacBudgetRules(categoryId: page.categoryId, name: page.category?.displayName ?? "Category", month: page.monthKey)
         }
     }
 
     // MARK: Summary
 
     private var summary: some View {
-        let left = figures.budgeted - figures.spent
+        let left = figures.left
         let change = figures.usual?.change
         let changeColor = (change ?? 0) > 0.05 ? Theme.warning : (change ?? 0) < -0.05 ? Theme.positive : Theme.secondary
         return Card(padding: 18) {
             HStack(alignment: .bottom, spacing: 24) {
-                if figures.budgeted > 0 {
+                if figures.hasBudget {
                     leftTile(left)
                 } else {
                     stat("Spent this month", figures.spent.wholeMoney(currency), detail: nil, hero: true)
                         .frame(width: 330, alignment: .leading)
                 }
-                stat("Budget", figures.budgeted > 0 ? figures.budgeted.wholeMoney(currency) : "Not set",
-                     detail: figures.budgeted > 0 ? "a month" : "Set one from the Budget menu")
+                stat("Budget", figures.budgeted > 0 ? figures.budgeted.wholeMoney(currency) : "Not set", detail: budgetDetail)
                 stat("This month", figures.spent.wholeMoney(currency), detail: change.map(StatementModel.usualLabel), color: changeColor)
                 stat("Monthly average", figures.usual.map { $0.month.wholeMoney(currency) } ?? "\u{2013}", detail: "last 6 months")
             }
@@ -67,10 +77,10 @@ struct MacCategory: View {
 
     /// "Left this month" (or "Over this month"), the bar with the share used, and what is spent, days left and per day.
     private func leftTile(_ left: Double) -> some View {
-        let used = figures.spent / figures.budgeted
+        let used = figures.spent / figures.available
         let days = BudgetModel.daysRemaining(today: Fixtures.today, month: page.month)
         let perDay = BudgetModel.leftPerDay(left: left, today: Fixtures.today, month: page.month)
-        let spent = "\(figures.spent.wholeMoney(currency)) of \(figures.budgeted.wholeMoney(currency)) spent"
+        let spent = "\(figures.spent.wholeMoney(currency)) of \(figures.available.wholeMoney(currency)) spent"
         let rest = days > 0 ? " \u{00B7} \(days) \(days == 1 ? "day" : "days") left \u{00B7} \(perDay.wholeMoney(currency)) a day" : ""
         return VStack(alignment: .leading, spacing: 6) {
             Text(left >= 0 ? "Left this month" : "Over this month").fontWeight(.medium).foregroundStyle(Theme.secondary)
@@ -84,6 +94,8 @@ struct MacCategory: View {
         }
         .frame(width: 330, alignment: .leading)
     }
+
+    private var budgetDetail: String { CategoryDetailModel.budgetDetail(figures, currency: currency) }
 
     private func stat(_ label: String, _ value: String, detail: String?, color: Color = Theme.secondary, hero: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -132,10 +144,8 @@ struct MacCategory: View {
     // MARK: Transactions
 
     private var table: some View {
-        let rows = (data.transactions ?? []).filter { $0.date.hasPrefix(page.monthKey) }.sorted(using: sortOrder)
-        // A sum only when the rows share a currency: mixed rows would need converting first.
-        let codes = Set(rows.map(\.currency))
-        let total = codes.count == 1 ? codes.first.map { MoneyText.format(rows.reduce(0) { $0 + $1.amount }, currency: $0) } : nil
+        let rows = CategoryDetailModel.monthRows(data.transactions ?? [], month: page.monthKey).sorted(using: sortOrder)
+        let total = CategoryDetailModel.total(rows).map { MoneyText.format($0.amount, currency: $0.currency) }
         return VStack(spacing: 0) {
             HStack {
                 Text("\(page.month.formatted(.dateTime.month(.wide))) transactions").fontWeight(.bold)
@@ -179,17 +189,55 @@ struct MacCategory: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.cardBorder))
     }
 
+    // MARK: Budget rule
+
+    private var monthName: String { page.month.formatted(.dateTime.month(.wide)) }
+
+    /// The rules covering this month, or all the line's rules when none does.
+    @ViewBuilder
+    private var ruleCard: some View {
+        if let rules = figures.rules, !rules.rules.isEmpty {
+            let active = lineData.active(in: page.monthKey)
+            let list = active.isEmpty ? rules.rules : active
+            Card(padding: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label(list.count == 1 ? "Budget rule" : "Budget rules", systemImage: "repeat").fontWeight(.bold)
+                        Spacer()
+                        Button("Edit Rules\u{2026}") { showsRules = true }.buttonStyle(.link)
+                    }
+                    ForEach(list) { rule in
+                        let increase = BudgetRuleModel.increaseText(rule.increase) { $0.wholeMoney(currency) }
+                        let suffix = increase.isEmpty ? "" : " \u{00B7} \(increase)"
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(Text("\(rule.amount.wholeMoney(currency)) a month").fontWeight(.semibold))\(suffix)")
+                            Text(BudgetRuleModel.range(rule.input).replacingOccurrences(of: " \u{00B7} ", with: ", "))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        .monospacedDigit()
+                    }
+                    Text("Rules fill this month and later. Months that have ended keep their budgets.")
+                        .font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     // MARK: 3-month average
 
     @ViewBuilder
     private var averageCard: some View {
-        if let average = figures.line?.average3, average > 0, average.rounded() != figures.budgeted.rounded() {
+        if let average = CategoryDetailModel.averageToOffer(figures) {
             let gap = figures.budgeted - average
             Card(padding: 16) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("3-month average").fontWeight(.bold)
                     Group {
-                        if figures.budgeted > 0 {
+                        if figures.line?.plan?.ruleMade == true {
+                            Text("Your last three months average \(average.wholeMoney(currency)). A rule sets this budget, so the "
+                                + "average replaces it for \(monthName) only.")
+                        } else if figures.budgeted > 0 {
                             Text("Your last three months average \(average.wholeMoney(currency)), "
                                 + "\(abs(gap).wholeMoney(currency)) \(gap >= 0 ? "under" : "over") this budget.")
                         } else {
@@ -198,7 +246,8 @@ struct MacCategory: View {
                     }
                     .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                     Button { Task { await page.save(average.rounded()) } } label: {
-                        Text("Use \(average.wholeMoney(currency)) as the Budget").frame(maxWidth: .infinity)
+                        Text(figures.line?.plan?.ruleMade == true ? "Use \(average.wholeMoney(currency)) for \(monthName) Only"
+                            : "Use \(average.wholeMoney(currency)) as the Budget").frame(maxWidth: .infinity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

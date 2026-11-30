@@ -31,6 +31,9 @@ final class ActivityStore {
     private(set) var rates: ActivityModel.Rates = [:]
     private(set) var loaded = false
     private(set) var error: String?
+    /// Why the last bulk change or delete failed. Kept apart from `error`, which is a failed load, and set after the
+    /// reload that follows the write, so the reload doesn't clear it. The page shows it as an alert and clears it.
+    var writeError: String?
 
     private let pageSize = 500
 
@@ -91,23 +94,40 @@ final class ActivityStore {
     }
 
     func remove(ids: [Int], session: Session) async {
-        do {
-            for id in ids { try await session.api.deleteTransaction(id: id) }
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        await load(session)
+        await write(session) { for id in ids { try await session.api.deleteTransaction(id: id) } }
     }
 
     func change(ids: [Int], _ changes: TransactionChanges, session: Session) async {
-        do {
-            try await session.api.bulkUpdateTransactions(ids: ids, changes: changes)
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
+        await write(session) { try await session.api.bulkUpdateTransactions(ids: ids, changes: changes) }
+    }
+
+    /// Runs a bulk write, then reloads so the list shows what the server kept, even after a failure.
+    private func write(_ session: Session, _ body: () async throws -> Void) async {
+        var failure: String?
+        do { try await body() } catch { failure = error.localizedDescription }
         await load(session)
+        if let failure { writeError = failure }
+    }
+
+    /// Adds the typed tags to each row's own. Rows that end up with the same tags share a request.
+    func addTags(_ text: String, to rows: [Transaction], session: Session) async {
+        for (value, ids) in Self.tagChanges(adding: text, to: rows) { await change(ids: ids, .init(tags: value), session: session) }
+    }
+
+    /// Each row's tags with the typed ones added after its own (no repeats), grouped by the result: tags to row ids.
+    /// Empty when nothing is typed.
+    static func tagChanges(adding text: String, to rows: [Transaction]) -> [String: [Int]] {
+        let added = tagList(text)
+        guard !added.isEmpty else { return [:] }
+        return Dictionary(grouping: rows) { row in
+            let current = tagList(row.tags ?? "")
+            return (current + added.filter { !current.contains($0) }).joined(separator: ", ")
+        }
+        .mapValues { $0.map(\.id) }
+    }
+
+    private static func tagList(_ text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// The last 12 months, newest first, for the month menu.

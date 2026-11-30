@@ -1,0 +1,127 @@
+{
+  "success": true,
+  "data": {
+    "payees": [
+      {
+        "key": "k-tim-hortons",
+        "name": "Tim Hortons",
+        "variants": [],
+        "count": 44,
+        "lastDate": "2026-11-08",
+        "suggestionId": 11
+      },
+      {
+        "key": "k-amazon",
+        "name": "Amazon",
+        "variants": [],
+        "count": 31,
+        "lastDate": "2026-11-07",
+        "suggestionId": 12
+      },
+      {
+        "key": "k-loblaws",
+        "name": "Loblaws",
+        "variants": [
+          "LOBLAWS"
+        ],
+        "count": 31,
+        "lastDate": "2026-11-09",
+        "suggestionId": 13
+      },
+      {
+        "key": "k-pai-northern",
+        "name": "Pai Northern",
+        "variants": [],
+        "count": 28,
+        "lastDate": "2026-11-09",
+        "suggestionId": 14
+      },
+      {
+        "key": "k-amzn-mktp",
+        "name": "AMZN Mktp CA",
+        "variants": [],
+        "count": 23,
+        "lastDate": "2026-10-30",
+        "suggestionId": 15
+      },
+      {
+        "key": "k-shell",
+        "name": "Shell",
+        "variants": [],
+        "count": 19,
+        "lastDate": "2026-11-05",
+        "suggestionId": 16
+      },
+      {
+        "key": "k-pos-purchase",
+        "name": "POS PURCHASE",
+        "variants": [],
+        "count": 18,
+        "lastDate": "2026-11-02",
+        "suggestionId": null
+      },
+      {
+        "key": "k-transfer-savings",
+        "name": "Transfer to Savings",
+        "variants": [],
+        "count": 14,
+        "lastDate": "2026-11-01",
+        "suggestionId": null
+      },
+      {
+        "key": "k-bell-canada",
+        "name": "Bell Canada",
+        "variants": [
+          "BELL CANADA PAD"
+        ],
+        "count": 12,
+        "lastDate": "2026-10-30",
+        "suggestionId": 17
+      },
+      {
+        "key": "k-netflix",
+        "name": "Netflix",
+        "variants": [],
+        "count": 11,
+        "lastDate": "2026-11-03",
+        "suggestionId": 18
+      },
+      {
+        "key": "k-loblaws-1032",
+        "name": "LOBLAWS #1032",
+        "variants": [],
+        "count": 4,
+        "lastDate": "2026-09-14",
+        "suggestionId": 19
+      },
+      {
+        "key": "k-loblaws-inc",
+        "name": "Loblaws Inc.",
+        "variants": [],
+        "count": 2,
+        "lastDate": "2026-06-02",
+        "suggestionId": null
+      },
+      {
+        "key": "k-farmers-market",
+        "name": "Farmers market",
+        "variants": [],
+        "count": 0,
+        "lastDate": null,
+        "suggestionId": 20
+      }
+    ],
+    "groups": [
+      [
+        "k-loblaws",
+        "k-loblaws-1032",
+        "k-loblaws-inc"
+      ],
+      [
+        "k-amazon",
+        "k-amzn-mktp"
+      ]
+    ],
+    "locked": false
+  }
+}

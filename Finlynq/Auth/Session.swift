@@ -26,6 +26,8 @@ final class Session {
     private(set) var categories: [Category] = []
     /// Exchange rates to the display currency, for rows that show their amount converted (`RowAmount`).
     private(set) var rates: ActivityModel.Rates = [:]
+    /// Account logos, loaded with the lookups.
+    let logos: AccountLogos
 
     var currency: String { info?.displayCurrency ?? "USD" }
 
@@ -46,13 +48,14 @@ final class Session {
 
     init(api: APIClient = APIClient(baseURL: URL(string: defaultServer)!)) {
         self.api = api
+        logos = AccountLogos(api: api)
         api.reauthenticate = { [weak self] in await self?.signInAgain() ?? false }
     }
 
     // MARK: Launch and unlock
 
     func start(requireBiometrics: Bool) async {
-        if Fixtures.isEnabled {
+        if api.fixtures != nil {
             // Fixture mode: no Keychain, no biometrics, no network.
             if let info: SessionInfo = try? await api.get("/api/auth/session") { await finishSignIn(info) } else { state = .signedOut }
             return
@@ -198,7 +201,8 @@ final class Session {
         await Task {
             async let lookups: Void = refreshLookups()
             async let rates: Void = refreshRates()
-            _ = await (lookups, rates)
+            async let logoLoad: Void = self.logos.reload()
+            _ = await (lookups, rates, logoLoad)
         }.value
     }
 
@@ -292,6 +296,7 @@ final class Session {
         needsSetup = false
         accounts = []
         categories = []
+        logos.clear()
         // Waiting Apple Pay purchases and card mappings belong to this account.
         ApplePayCapture.store.clear()
         state = .signedOut

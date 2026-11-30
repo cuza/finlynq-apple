@@ -73,3 +73,46 @@ struct GoalMoneyIn: View {
         }
     }
 }
+
+/// A growth goal's linked balance today and on its start date, in a grey box under the pace (GoalGrowth.dc.html).
+struct GoalGrowthBox: View {
+    let goal: Goal
+
+    var body: some View {
+        let accounts = GoalStyle.accountIds(goal).count
+        HStack(alignment: .top, spacing: 16) {
+            if let now = goal.balanceNow {
+                stat("Balance now", now, detail: "\(accounts) linked \(accounts == 1 ? "account" : "accounts")")
+            }
+            if let start = goal.startAmount, let date = GoalModel.startDate(goal) {
+                stat("On \(date.formatted(.dateTime.month(.abbreviated).day().year()))", start, detail: "start balance")
+            }
+        }
+        .padding(12)
+        .background(Theme.fill.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stat(_ label: String, _ amount: Double, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.subheadline).foregroundStyle(Theme.secondary)
+            Text(GoalModel.shown(amount, goal).wholeMoney(GoalModel.amounts(goal).currency))
+                .font(.headline).foregroundStyle(Theme.text).monospacedDigit()
+            Text(detail).font(.subheadline).foregroundStyle(Theme.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A grey note under a growth goal's accounts: what counts as growth.
+struct GoalGrowthNote: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "info.circle")
+            .font(.footnote).foregroundStyle(Theme.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.fill.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}

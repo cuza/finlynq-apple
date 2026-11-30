@@ -61,8 +61,32 @@ struct GoalModelTests {
 
     @Test func editorKeepsLinkedAccountsTheListDoesNotHave() {
         // 4100 and 4102 are in the account list, 9001 isn't (archived or not loaded): it stays linked, last.
-        #expect(GoalEditor.ordered([9001, 4102, 4100], accounts: [4100, 4101, 4102]) == [4100, 4102, 9001])
-        #expect(GoalEditor.ordered([9001], accounts: []) == [9001])
-        #expect(GoalEditor.ordered([], accounts: [4100]).isEmpty)
+        #expect(GoalDraft.ordered([9001, 4102, 4100], accounts: [4100, 4101, 4102]) == [4100, 4102, 9001])
+        #expect(GoalDraft.ordered([9001], accounts: []) == [9001])
+        #expect(GoalDraft.ordered([], accounts: [4100]).isEmpty)
+    }
+
+    @Test func growthGoalProgressStartsAtZeroAndItsTargetSitsAboveTheStart() throws {
+        // Savings held $20,000 on the start date and $19,500 today: the growth is -$500 toward a $5,000 target.
+        let json = """
+        {"id":1,"name":"Grow savings","type":"savings","targetAmount":5000,"currency":"USD","status":"active",\
+        "currentAmount":-500,"percentComplete":0,"progressMode":"growth","startDate":"2026-06-01","startAmount":20000,\
+        "balanceNow":19500}
+        """
+        let goal = try JSONDecoder().decode(Goal.self, from: Data(json.utf8))
+        #expect(goal.isGrowth && goal.startAmount == 20000)
+        #expect(GoalModel.amounts(goal).fraction == 0)
+        #expect(GoalModel.chartTarget(goal, balanceNow: 19500) == 25000)
+        // An older server sends no mode: a balance goal, its target where it was.
+        let plain = try JSONDecoder().decode(Goal.self, from: Data(#"""
+        {"id":2,"type":"savings","targetAmount":5000,"currency":"USD","status":"active","currentAmount":2500}
+        """#.utf8))
+        #expect(!plain.isGrowth && GoalModel.amounts(plain).fraction == 0.5)
+        #expect(GoalModel.chartTarget(plain, balanceNow: 2500) == 5000)
+    }
+
+    @Test func goalUpdateLeavesTheProgressModeAlone() throws {
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(GoalUpdate(id: 1, targetAmount: 6000))) as? [String: Any]
+        #expect(body?.keys.sorted() == ["id", "targetAmount"])
     }
 }

@@ -24,7 +24,8 @@ struct CategorySpendingView: View {
         let rates: ActivityModel.Rates
         /// Every expense (or income, for an income category) over the range, for the category's share of it.
         let kindTotal: Double
-        /// This month's budget for the category, for the running month of an expense category that has one.
+        /// This month's budget for the category with any money carried in, for the running month of an expense
+        /// category that has one.
         var budget: Double?
     }
 
@@ -93,8 +94,8 @@ struct CategorySpendingView: View {
 
     /// The range's transactions as a CSV file, as Activity exports them.
     func export(_ data: Data) -> CSVExport {
-        let name = "Finlynq \(category?.displayName ?? "category") \(start) to \(end).csv"
-        return CSVExport(name: name, text: ActivityModel.csv(data.rows))
+        CSVExport(name: CategorySpendingModel.exportName(category: category?.displayName, start: start, end: end),
+                  text: ActivityModel.csv(data.rows))
     }
 
     private func load() async throws -> Data {
@@ -113,8 +114,9 @@ struct CategorySpendingView: View {
             sum + keys.reduce(0) { $0 + (line.periods[$1] ?? 0) }
         }
         let line = await budget?.spending.flatMap(\.lines).first { $0.categoryId == id || $0.key == "c:\(id)" }
+        let available = line.flatMap { $0.available > 0 ? $0.available : nil }
         return await Data(line: find(range), earlier: find(earlier), rows: rows.sorted { $0.date > $1.date },
-                          rates: rates ?? [currency: 1], kindTotal: kindTotal, budget: line?.budgeted.flatMap { $0 > 0 ? $0 : nil })
+                          rates: rates ?? [currency: 1], kindTotal: kindTotal, budget: available)
     }
 
     /// The six whole months before the range.

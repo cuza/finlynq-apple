@@ -1,11 +1,30 @@
 import Foundation
 
 nonisolated struct AttentionItem: Identifiable, Equatable {
+    /// Where a row sorts, and its heading on the "Show all" page: the server's critical items, then the rows Home
+    /// works out itself, then the server's warnings and its info items.
+    enum Group: Int, CaseIterable, Comparable {
+        case critical, today, warning, info
+
+        var title: String {
+            switch self {
+            case .critical: "Critical"
+            case .today: "To do"
+            case .warning: "Warnings"
+            case .info: "Info"
+            }
+        }
+
+        static func < (lhs: Group, rhs: Group) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
     enum Kind: Equatable {
         case review(count: Int)
         case budgetWarning(categoryName: String, percent: Int, left: Double)
         case billsThisWeek(count: Int, total: Double, names: [String])
         case applePay(count: Int)
+        /// An item from GET /api/spotlight: its id, its tile's symbol, and the severity that colors the tile.
+        case spotlight(id: String, symbol: String, tone: Group)
     }
 
     let kind: Kind
@@ -14,6 +33,7 @@ nonisolated struct AttentionItem: Identifiable, Equatable {
     let route: AppRoute
     /// The amount at the row's end on iPad portrait and iPhone Duo: "$780 over" or "$32 left".
     var trailing: String?
+    var group = Group.today
 
     /// Stable per row so rows keep their identity when counts and text change.
     var id: String {
@@ -22,6 +42,7 @@ nonisolated struct AttentionItem: Identifiable, Equatable {
         case .budgetWarning(let name, _, _): "budget:" + name
         case .billsThisWeek: "bills"
         case .applePay: "applepay"
+        case .spotlight(let id, _, _): "spotlight:" + id
         }
     }
 }
@@ -68,11 +89,12 @@ nonisolated struct HomeModel {
 
     /// Review first, then budget warnings worst first, then bills. `wide` layouts list every budget warning and
     /// leave bills out (they have their own card); the phone shows the worst warning and a bills row.
+    /// `everyWarning` lists every warning on the phone too, for its "Show all" page.
     /// `trailing` (iPad portrait, iPhone Duo) titles a warning with the category's name, says what was spent of the
     /// budget below it, and moves "$780 over" or "$32 left" to the row's end.
     static func attention(
         stagedCount: Int, budget: BudgetMonth?, bills: [Bill], today: Date, currency: String? = nil,
-        reviewAccount: String? = nil, wide: Bool = false, trailing: Bool = false
+        reviewAccount: String? = nil, wide: Bool = false, trailing: Bool = false, everyWarning: Bool = false
     ) -> [AttentionItem] {
         var items: [AttentionItem] = []
         if stagedCount > 0 {
@@ -82,7 +104,7 @@ nonisolated struct HomeModel {
             ))
         }
         let warnings = budget.map { budgetWarnings($0, today: today, currency: currency, trailing: trailing) } ?? []
-        items += wide ? warnings : Array(warnings.prefix(1))
+        items += wide || everyWarning ? warnings : Array(warnings.prefix(1))
         if !wide, let item = billsItem(bills, currency: currency) { items.append(item) }
         return items
     }
@@ -99,11 +121,11 @@ nonisolated struct HomeModel {
 
     private static func budgetWarnings(_ budget: BudgetMonth, today: Date, currency: String?, trailing: Bool) -> [AttentionItem] {
         budget.spending.flatMap(\.lines)
-            .filter { ($0.budgeted ?? 0) > 0 && ratio($0) >= warnAt }
+            .filter { $0.isBudgeted && $0.available > 0 && ratio($0) >= warnAt }
             .sorted { ratio($0) > ratio($1) }
             .map { line in
-                let budgeted = line.budgeted ?? 0
-                let left = budgeted - line.actual
+                let budgeted = line.available
+                let left = line.remaining
                 let percent = Int(ratio(line) * 100)
                 let title: String
                 let subtitle: String
@@ -127,7 +149,8 @@ nonisolated struct HomeModel {
             }
     }
 
-    private static func ratio(_ line: BudgetMonth.Line) -> Double { abs(line.actual) / (line.budgeted ?? 1) }
+    /// Spent against the budget plus any money carried in.
+    private static func ratio(_ line: BudgetMonth.Line) -> Double { abs(line.actual) / line.available }
 
     /// Days left in today's month, today included, as Budget counts them: 22 on November 9.
     static func daysLeft(in today: Date) -> Int { BudgetModel.daysRemaining(today: today, month: today) }
@@ -190,10 +213,10 @@ nonisolated struct HomeModel {
     /// `limit` folded into one "Other" slice so every colored segment has a legend entry.
     static func budgetSlices(_ groups: [BudgetMonth.Group], limit: Int) -> [BudgetSlice] {
         let slices = groups.filter { group in
-            (group.budgeted ?? 0) > 0 || group.actual > 0 || group.lines.contains { ($0.budgeted ?? 0) > 0 }
+            group.isBudgeted || group.actual > 0 || group.lines.contains(where: \.isBudgeted)
         }.map { group in
             let lineBudgets = group.lines.compactMap(\.budgeted)
-            let over = group.lines.first { ($0.budgeted ?? 0) > 0 && $0.actual > ($0.budgeted ?? 0) }
+            let over = group.lines.first { $0.isBudgeted && $0.remaining < 0 }
             return BudgetSlice(
                 id: group.key, name: group.name, spent: group.actual,
                 budgeted: group.budgeted ?? (lineBudgets.isEmpty ? nil : lineBudgets.reduce(0, +)),

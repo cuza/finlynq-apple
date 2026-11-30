@@ -103,6 +103,29 @@ enum ApplePayCapture {
         return problem
     }
 
+    /// The fix sheet's Add: applies the edits to the stored purchase (keeping fields a send in progress may have
+    /// set), saves the picked account for the card, and sends it. Nil when it was sent or is gone, else the problem
+    /// it still waits with.
+    static func fix(_ edited: CapturedPurchase) async -> CapturedPurchase.Problem? {
+        guard var stored = store.item(edited.id) else { return nil }
+        stored.merchant = edited.merchant
+        stored.amount = edited.amount
+        stored.accountId = edited.accountId
+        stored.categoryId = edited.categoryId
+        store.put(stored)
+        // The account picked here becomes the card's mapping for later purchases.
+        if let accountId = edited.accountId { store.mappings[edited.card] = accountId }
+        // A send already in flight (a flush) keeps the sheet in its sending state; then send again with these edits.
+        while isSending(stored.id) { try? await Task.sleep(for: .milliseconds(200)) }
+        guard store.item(stored.id) != nil else { return nil }
+        return await send(stored.id)
+    }
+
+    /// The fix sheet's line for a purchase that is still waiting.
+    static func fixMessage(_ problem: CapturedPurchase.Problem) -> String {
+        problem == .notSent ? "Couldn't reach Finlynq. The purchase is saved and sent later." : problem.text
+    }
+
     /// Purchases waiting on this device, which sign-out removes. Settings warns with it.
     static var waitingCount: Int { store.items.count }
 

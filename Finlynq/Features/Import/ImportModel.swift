@@ -26,6 +26,8 @@ final class ImportModel {
     var error: String?
     private(set) var isWorking = false
     private(set) var result: StagingUploadResult?
+    /// Where the columns saved for each account live.
+    @ObservationIgnored var defaults = UserDefaults.standard
 
     private static let log = Logger(subsystem: "dev.cuza.finlynq", category: "import")
 
@@ -67,7 +69,9 @@ final class ImportModel {
         self.file = file
         records = (file.filename as NSString).pathExtension.lowercased() == "csv" ? ImportColumns.records(file.data) : []
         detected = records.isEmpty ? nil : ImportColumns.detect(records)
-        let saved = detected.flatMap { found in accountId.flatMap { ImportColumns.saved(accountId: $0, headers: found.headers(records)) } }
+        let saved = detected.flatMap { found in
+            accountId.flatMap { ImportColumns.saved(accountId: $0, headers: found.headers(records), defaults: defaults) }
+        }
         mapping = saved ?? detected
         isSaved = saved != nil
         await preview(api: api, accountName: accountName)
@@ -78,10 +82,16 @@ final class ImportModel {
     func apply(_ columns: ImportColumns, remember: Bool, api: APIClient, accountName: String?) async {
         mapping = columns
         if let accountId {
-            ImportColumns.save(remember ? columns : nil, headers: columns.headers(records), accountId: accountId)
+            ImportColumns.save(remember ? columns : nil, headers: columns.headers(records), accountId: accountId, defaults: defaults)
             isSaved = remember
         }
         await preview(api: api, accountName: accountName)
+    }
+
+    /// The Mac sheet's column popups and Reset: reads the file with new columns, keeping them saved for the account
+    /// when they were.
+    func remap(_ columns: ImportColumns, api: APIClient, accountName: String?) async {
+        await apply(columns, remember: isSaved, api: api, accountName: accountName)
     }
 
     /// Parses the file on the server without saving it. A bank CSV with no Account column comes back unmapped, so

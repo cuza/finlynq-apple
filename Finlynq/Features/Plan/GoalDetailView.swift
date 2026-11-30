@@ -31,6 +31,8 @@ struct GoalDetailView: View {
         let sharing: [Goal]
         /// The latest money into the first linked account; nil when it failed to load.
         let moneyIn: [Transaction]?
+        /// A growth goal's accounts' balances on the day before its start date, by account id.
+        var startBalances: [Int: Double] = [:]
     }
 
     private var today: Date { Fixtures.today }
@@ -61,7 +63,7 @@ struct GoalDetailView: View {
             if macDesign, let loaded, loaded.status != "completed" {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Mark Complete", systemImage: "checkmark") {
-                        Task { await update(GoalUpdate(id: loaded.id, status: "completed")) }
+                        Task { await update(GoalModel.toggleCompleted(loaded)) }
                     }
                     .pageActionLabel().disabled(writing)
                 }
@@ -114,7 +116,7 @@ struct GoalDetailView: View {
             Button("Set target date", systemImage: "calendar") { present(.editGoal(goal)) }
             Divider()
             Button(completed ? "Mark active" : "Mark complete", systemImage: completed ? "arrow.uturn.backward" : "checkmark") {
-                Task { await update(GoalUpdate(id: goal.id, status: completed ? "active" : "completed")) }
+                Task { await update(GoalModel.toggleCompleted(goal)) }
             }
             Divider()
             Button("Delete goal", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -142,7 +144,8 @@ struct GoalDetailView: View {
         let latest = series?.last?.members?.filter { ids.contains($0.id) } ?? []
         let deposits = await moneyIn?.filter { $0.amount > 0 }.sorted { $0.date > $1.date }.prefix(3).map { $0 }
         return Data(goal: goal, balance: balance, accountBalances: Dictionary(latest.map { ($0.id, $0.value) }) { first, _ in first },
-                    sharing: goal.map { GoalStyle.sharing($0, in: all) } ?? [], moneyIn: deposits)
+                    sharing: goal.map { GoalStyle.sharing($0, in: all) } ?? [], moneyIn: deposits,
+                    startBalances: goal.flatMap(GoalModel.startDate).map { GoalModel.balances(before: $0, in: series ?? []) } ?? [:])
     }
 
     @ViewBuilder
@@ -195,13 +198,15 @@ struct GoalDetailView: View {
     private func progressCard(_ goal: Goal, _ data: Data) -> some View {
         let amounts = GoalModel.amounts(goal)
         let color = GoalStyle.color(goal)
-        let fraction = amounts.target > 0 ? min(amounts.current / amounts.target, 1) : 0
+        let fraction = min(amounts.fraction, 1)
         let deadline = GoalStyle.deadline(goal)
         let needed = deadline.map {
             GoalModel.monthlyNeeded(current: amounts.current, target: amounts.target, targetDate: $0, today: today)
         }
-        // A linked debt's balance is negative and rises toward zero as it is paid, so its pace is positive as it is.
-        let pace = data.balance.map { GoalModel.monthlyPace($0, today: today) }
+        // A linked debt's balance is negative and rises toward zero as it is paid, so its pace is positive as it is. A
+        // growth goal's pace is its growth since the start date.
+        let pace = GoalModel.startDate(goal).map { GoalModel.growthPace(growth: amounts.current, start: $0, today: today) }
+            ?? data.balance.map { GoalModel.monthlyPace($0, today: today) }
         let projected = pace.flatMap {
             GoalModel.projectedDate(current: amounts.current, target: amounts.target, monthlyPace: $0, today: today)
         }
@@ -224,7 +229,8 @@ struct GoalDetailView: View {
                         Text(max(amounts.target - amounts.current, 0).wholeMoney(amounts.currency))
                             .font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.6)
-                        Text("\(amounts.current.wholeMoney(amounts.currency)) of \(amounts.target.wholeMoney(amounts.currency))")
+                        Text(GoalModel.growthLine(goal)
+                            ?? "\(amounts.current.wholeMoney(amounts.currency)) of \(amounts.target.wholeMoney(amounts.currency))")
                             .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit()
                         if let onTrack {
                             Label(onTrack ? "On track" : "Behind", systemImage: onTrack ? "checkmark" : "exclamationmark")
@@ -238,6 +244,7 @@ struct GoalDetailView: View {
                 }
                 Divider()
                 figures(goal, needed: needed, pace: pace, deadline: deadline, projected: projected)
+                if goal.isGrowth { GoalGrowthBox(goal: goal) }
             }
         }
     }
@@ -246,7 +253,8 @@ struct GoalDetailView: View {
     /// takes their place.
     private func figures(_ goal: Goal, needed: Double?, pace: Double?, deadline: Date?, projected: Date?) -> some View {
         let currency = GoalModel.amounts(goal).currency
-        let paceStat = stat("Your pace", pace.map { "\($0.wholeMoney(currency)) / month" } ?? "\u{2013}", detail: "last 6 months")
+        let paceStat = stat("Your pace", pace.map { "\($0.wholeMoney(currency)) / month" } ?? "\u{2013}",
+                            detail: GoalModel.startDate(goal).map { "since \($0.monthDay)" } ?? "last 6 months")
         let projectedStat = stat("At this pace", projected.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "Not moving",
                                  detail: projection(projected, deadline).text, detailColor: projection(projected, deadline).color)
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
@@ -299,26 +307,31 @@ extension GoalDetailView {
     private func balanceCard(_ goal: Goal, _ data: Data) -> some View {
         let amounts = GoalModel.amounts(goal)
         let color = GoalStyle.color(goal)
+        // A growth goal charts its growth since the start date (GoalGrowth.dc.html).
+        let series = data.balance.map { GoalModel.growthSeries($0, goal: goal) }
+        let title = GoalModel.startDate(goal).map { "Growth since \($0.monthDay)" } ?? "Balance"
         Card(padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                if let balance = data.balance, balance.count > 1, let first = balance.first, let last = balance.last {
-                    let change = last.1 - first.1
+                if let balance = series, balance.count > 1, let first = balance.first, let last = balance.last {
+                    let change = goal.isGrowth ? last.1 : last.1 - first.1
                     let months = max(GoalModel.months(from: first.0, to: last.0), 1)
+                    let target = GoalModel.chartTarget(goal, balanceNow: last.1)
                     HStack {
-                        Text("Balance").font(.headline).foregroundStyle(Theme.text)
+                        Text(title).font(.headline).foregroundStyle(Theme.text)
                         Spacer()
-                        let span = HomeModel.sinceLabel(first: first.0, last: last.0, period: "1y") ?? "in \(months) months"
-                        Text("\(HomeModel.signedChange(change, percent: nil, currency: amounts.currency)) \(span)")
+                        let span = goal.isGrowth ? ""
+                            : " " + (HomeModel.sinceLabel(first: first.0, last: last.0, period: "1y") ?? "in \(months) months")
+                        Text(HomeModel.signedChange(change, percent: nil, currency: amounts.currency) + span)
                             .font(.subheadline.weight(.semibold)).foregroundStyle(change >= 0 ? Theme.positive : Theme.negative)
                     }
                     TimeSeriesChart(
                         points: balance.map { ValuePoint(day: $0.0, value: $0.1) }, color: color, height: 140, xAxis: .months(5),
                         currency: amounts.currency, fillOpacity: 0.12,
-                        target: GoalModel.isDebt(goal) ? nil : (amounts.target, "\(amounts.target.wholeMoney(amounts.currency)) target")
+                        target: GoalModel.isDebt(goal) ? nil : (target, "\(target.wholeMoney(amounts.currency)) target")
                     )
-                    .accessibilityLabel("Balance over the last year")
+                    .accessibilityLabel(goal.isGrowth ? title : "Balance over the last year")
                 } else {
-                    Text("Balance").font(.headline).foregroundStyle(Theme.text)
+                    Text(title).font(.headline).foregroundStyle(Theme.text)
                     if data.balance == nil {
                         InlineError(message: "Couldn't load the balance history") { attempt += 1 }
                     } else {
@@ -359,7 +372,7 @@ extension GoalDetailView {
                                     let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
                                     Text(account.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
                                     let names = others.map(\.displayName).joined(separator: ", ")
-                                    Text(others.isEmpty ? account.group : "Also linked to \(names)")
+                                    Text(others.isEmpty ? growth(account.id, data) ?? account.group : "Also linked to \(names)")
                                         .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -375,13 +388,28 @@ extension GoalDetailView {
                         .buttonStyle(.plain)
                     }
                 }
-                if !data.sharing.isEmpty {
-                    SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too, so the "
-                        + "goals add up to more than you have.").padding(.top, 6)
-                }
+                accountsNote(goal, data).padding(.top, 6)
                 linkMenu(goal, linked: ids)
             }
         }
+    }
+
+    /// What a growth goal counts, or which other goals count the same balance.
+    @ViewBuilder
+    private func accountsNote(_ goal: Goal, _ data: Data) -> some View {
+        if goal.isGrowth {
+            GoalGrowthNote(text: "Money you move into these accounts counts as growth too.")
+        } else if !data.sharing.isEmpty {
+            SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too, so the "
+                + "goals add up to more than you have.")
+        }
+    }
+
+    /// "Grew $5,920 since Jan 1": a growth goal's account's change, when the history reaches back to the start date.
+    private func growth(_ account: Int, _ data: Data) -> String? {
+        guard let goal = data.goal, let start = GoalModel.startDate(goal), let then = data.startBalances[account],
+              let now = data.accountBalances[account] else { return nil }
+        return GoalModel.changeLine(now - then, currency: GoalModel.amounts(goal).currency, start: start)
     }
 
     /// "+ Link an account": adds one of the other open accounts to the goal's links.
@@ -392,7 +420,7 @@ extension GoalDetailView {
             Divider()
             Menu {
                 ForEach(others) { account in
-                    Button(account.displayName) { Task { await update(GoalUpdate(id: goal.id, accountIds: linked + [account.id])) } }
+                    Button(account.displayName) { Task { await update(GoalModel.link(goal, linked: linked, account: account.id)) } }
                 }
             } label: {
                 Label("Link an account", systemImage: "plus").font(.body.weight(.medium)).foregroundStyle(Theme.accent)

@@ -1,9 +1,11 @@
 import SwiftUI
 
 extension Double {
-    /// `cents: false` rounds to whole units, as in sidebar balances.
+    /// The currency's own decimals (2 for USD, 0 for JPY, 3 for KWD). `cents: false` rounds to whole units, as in
+    /// sidebar balances.
     func money(_ currency: String?, cents: Bool = true) -> String {
-        formatted(.currency(code: currency ?? "USD").precision(.fractionLength(cents ? 2 : 0)))
+        let style = FloatingPointFormatStyle<Double>.Currency(code: currency ?? "USD")
+        return formatted(cents ? style : style.precision(.fractionLength(0)))
     }
 
     /// Short form for chart axes and tiles, e.g. "$12.3K".

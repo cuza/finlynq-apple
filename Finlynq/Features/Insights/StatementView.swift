@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// quarter. iPad portrait sets one month or quarter against the range's total. The running month is "so far": it is drawn
 /// lighter and its savings rate is left out, since a part month reads as an alarming negative rate.
 struct StatementView: View {
-    enum Range: Hashable { case thisYear, lastYear, custom }
+    typealias Range = StatementModel.Range
 
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
@@ -31,17 +31,7 @@ struct StatementView: View {
     var currency: String { session.currency }
 
     /// The range's first and last day. "This year" ends today.
-    var bounds: (start: Date, end: Date) {
-        let year = Self.calendar.component(.year, from: today)
-        func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
-            Self.calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? today
-        }
-        switch range {
-        case .thisYear: return (day(year, 1, 1), today)
-        case .lastYear: return (day(year - 1, 1, 1), day(year - 1, 12, 31))
-        case .custom: return (customStart, customEnd)
-        }
-    }
+    var bounds: (start: Date, end: Date) { StatementModel.bounds(range, today: today, custom: (customStart, customEnd)) }
 
     /// Everything the screen shows, built from the trends response.
     struct Statement {
@@ -111,9 +101,8 @@ struct StatementView: View {
     }
 
     func export(_ statement: Statement) -> CSVExport {
-        let name = "Finlynq income statement \(APIDate.string(bounds.start)) to \(APIDate.string(bounds.end)).csv"
-        return CSVExport(name: name, text: StatementModel.csv(income: statement.income, expenses: statement.expenses,
-                                                              columns: statement.columns))
+        let text = StatementModel.csv(income: statement.income, expenses: statement.expenses, columns: statement.columns)
+        return CSVExport(name: StatementModel.exportName(bounds), text: text)
     }
 
     var isCustom: Bool { range == .custom }

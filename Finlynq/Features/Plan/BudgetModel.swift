@@ -27,22 +27,22 @@ nonisolated enum BudgetModel {
         return days > 0 ? max(left, 0) / Double(days) : 0
     }
 
-    /// `.warn` from 90% of the budget, `.over` past it. A budget spent exactly is paid, so `.ok`.
+    /// `.warn` from 90% of the budget, `.over` past it. A budget spent exactly is paid, so `.ok`. A negative budget
+    /// (a carried-in overspend larger than this month's budget) is already over.
     static func lineStatus(spent: Double, budget: Double) -> LineStatus {
-        guard budget > 0 else { return .ok }
+        guard budget > 0 else { return budget < 0 ? .over : .ok }
         if spent > budget { return .over }
         if spent < budget && spent / budget >= HomeModel.warnAt { return .warn }
         return .ok
     }
 
-    /// Spending lines to list: those with a budget or spending, filtered by a chip.
+    /// Spending lines to list: those with a budget, money carried in or spending, filtered by a chip.
     static func lines(_ budget: BudgetMonth, filter: Filter) -> [(group: BudgetMonth.Group, line: BudgetMonth.Line)] {
         budget.spending.flatMap { group in group.lines.map { (group, $0) } }.filter { _, line in
-            let budgeted = line.budgeted ?? 0
             switch filter {
-            case .all: return budgeted > 0 || line.actual > 0
-            case .over: return budgeted > 0 && line.actual > budgeted
-            case .notBudgeted: return budgeted <= 0 && line.actual > 0
+            case .all: return line.isBudgeted || line.actual > 0
+            case .over: return line.isBudgeted && line.remaining < 0
+            case .notBudgeted: return !line.isBudgeted && line.actual > 0
             }
         }
     }
@@ -51,9 +51,9 @@ nonisolated enum BudgetModel {
     /// Duo's open display (DuoInnerBudget), or one list with the over-budget lines first (iPadPBudget).
     static func overAndOnTrack<Row>(_ rows: [Row], line: (Row) -> BudgetMonth.Line) -> (over: [Row], onTrack: [Row]) {
         let lines = rows.map(line)
-        let isOver = lines.map { lineStatus(spent: $0.actual, budget: $0.budgeted ?? 0) == .over }
+        let isOver = lines.map { $0.isBudgeted && $0.remaining < 0 }
         let over = zip(rows, lines).enumerated().filter { isOver[$0.offset] }
-            .sorted { $0.element.1.actual - ($0.element.1.budgeted ?? 0) > $1.element.1.actual - ($1.element.1.budgeted ?? 0) }
+            .sorted { $0.element.1.remaining < $1.element.1.remaining }
             .map(\.element.0)
         return (over, zip(rows, isOver).filter { !$0.1 }.map(\.0))
     }
@@ -68,6 +68,66 @@ nonisolated enum BudgetModel {
 
     /// `YYYY-MM` for a date.
     static func monthKey(_ date: Date) -> String { String(APIDate.string(date).prefix(7)) }
+
+    /// "22 days · $41/day": the days left in `month` and what can be spent each.
+    static func perDayText(left: Double, today: Date, month: Date, currency: String) -> String {
+        let days = daysRemaining(today: today, month: month)
+        let amount = leftPerDay(left: left, today: today, month: month)
+        return "\(days) \(days == 1 ? "day" : "days") \u{00B7} \(amount.wholeMoney(currency))/day"
+    }
+
+    /// What a line's bar measures against: its budget plus money carried in, or 0 for a line without a budget.
+    static func barBudget(_ line: BudgetMonth.Line) -> Double { line.isBudgeted ? line.available : 0 }
+
+    /// The category a line budgets: its id, else the number in its `c:<id>` key.
+    static func categoryId(_ line: BudgetMonth.Line) -> Int? { line.categoryId ?? Int(line.key.dropFirst(2)) }
+
+    /// Fill from average for one month: the 3-month average into every spending line, as a preview or for real.
+    static func fillRequest(month: String, preview: Bool) -> BudgetFillRequest {
+        BudgetFillRequest(months: [month], source: .init(months: 3), overwrite: true, preview: preview)
+    }
+
+    // MARK: Mac table
+
+    /// A line the Mac table lists: it has a budget, money carried in or spending.
+    static func isShown(_ line: BudgetMonth.Line) -> Bool { line.isBudgeted || line.actual > 0 }
+
+    /// The spending groups with a line to list.
+    static func shownGroups(_ budget: BudgetMonth) -> [BudgetMonth.Group] { budget.spending.filter { $0.lines.contains(where: isShown) } }
+
+    /// A group's budget: the server's, else what its lines budget.
+    static func budgeted(_ group: BudgetMonth.Group) -> Double { group.budgeted ?? group.lines.compactMap(\.budgeted).reduce(0, +) }
+
+    /// A group's 3-month average: the server's, else its lines' averages added up.
+    static func average(_ group: BudgetMonth.Group) -> Double { group.average3 ?? group.lines.compactMap(\.average3).reduce(0, +) }
+
+    /// The Carried in column shows when any line carried money in (MacPlan board).
+    static func showsCarried(_ budget: BudgetMonth) -> Bool { budget.spending.flatMap(\.lines).contains { abs($0.carriedIn ?? 0) >= 0.5 } }
+
+    /// The line Up or Down selects, across groups: the first with nothing selected, and no further than either end.
+    static func nextKey(_ keys: [String], from selected: String?, upward: Bool) -> String? {
+        guard !keys.isEmpty else { return nil }
+        let index = selected.flatMap { keys.firstIndex(of: $0) }
+        return keys[index.map { upward ? max($0 - 1, 0) : min($0 + 1, keys.count - 1) } ?? 0]
+    }
+
+    /// What Return in a budget cell does.
+    enum CellEdit: Equatable {
+        /// Nothing to send: the amount didn't change.
+        case keep
+        /// The text isn't a number: put the saved amount back in the field.
+        case reset
+        /// Send this budget; nil clears it.
+        case save(Double?)
+    }
+
+    /// An empty field clears the budget; text that is not a number leaves it as it was.
+    static func cellEdit(_ text: String, budgeted: Double?) -> CellEdit {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return budgeted == nil ? .keep : .save(nil) }
+        guard let parsed = amount(text) else { return .reset }
+        return parsed == budgeted ? .keep : .save(parsed)
+    }
 
     // MARK: Bills
 

@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The body of `POST` and `PUT /api/categories`. `id` is nil for a new category. `note` is always a string,
-/// because the server takes a string but not null, so clearing a note sends "".
+/// The body of `POST` and `PUT /api/categories`. `id` is nil for a new category. The server takes a string note but
+/// not null, so clearing a note sends "". A nil note is left out, which keeps the saved one.
 nonisolated struct CategoryInput: Encodable, Equatable {
     var id: Int?
     var name: String
     var type: String
     var group: String
-    var note: String
+    var note: String?
 }
 
 /// A category being added or edited.
@@ -20,6 +20,9 @@ struct CategoryDraft: Identifiable {
     var group: String?
     var newGroup = ""
     var note = ""
+    /// The saved note is encrypted ("v1:..."): `GET /api/categories` decrypts only the name. The field starts empty
+    /// and the note is left out of the save unless one is typed, so the ciphertext is never shown or sent back.
+    private var hidesNote = false
 
     /// A new expense category in the first group, or in a new group when there are none yet.
     init(groups: [String]) {
@@ -32,14 +35,16 @@ struct CategoryDraft: Identifiable {
         name = category.name ?? ""
         type = category.type
         group = category.group
-        note = category.note ?? ""
+        note = category.note?.readable ?? ""
+        hidesNote = category.note?.readable == nil && category.note != nil
     }
 
     /// A name, and a name for the group when it's a new one.
     var isValid: Bool { !Self.trim(name).isEmpty && (group != nil || !Self.trim(newGroup).isEmpty) }
 
     var input: CategoryInput {
-        CategoryInput(id: id, name: Self.trim(name), type: type, group: group ?? Self.trim(newGroup), note: Self.trim(note))
+        CategoryInput(id: id, name: Self.trim(name), type: type, group: group ?? Self.trim(newGroup),
+                      note: hidesNote && Self.trim(note).isEmpty ? nil : Self.trim(note))
     }
 
     static let types = [("E", "Expense"), ("I", "Income"), ("R", "Transfer")]

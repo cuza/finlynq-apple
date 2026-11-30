@@ -4,16 +4,19 @@ import SwiftUI
 import AppKit
 #endif
 
-/// DEBUG-only launch options that `scripts/screens.sh` uses to screenshot one screen. Release builds compile none of this.
+/// DEBUG-only launch options for screenshotting one screen. Release builds compile none of this.
 ///
 /// - `FINLYNQ_ROUTE`: the screen to open.
 ///   - Tab and sidebar roots: home, activity, budget, bills, goals, accounts, investments, debts, insights.
-///     calendar is Activity with its calendar mode on.
+///     calendar is Activity with its calendar mode on, and calendar:<YYYY-MM-DD> opens it on that day's month with the
+///     day's first transaction selected, which picks the day on the Mac. iPhone and iPad open the month only.
 ///   - Pushed screens: review (on Activity), statement, netWorth, tax (on Insights), transaction:<id>,
-///     loan:<id>, account:<id>, goal:<id>, category:<id>, holding:<symbol>, applepay (the Apple Pay setup screen),
+///     loan:<id>, account:<id>, account-edit:<id> (with Edit account open), goal:<id>, category:<id>,
+///     holding:<symbol>, applepay (the Apple Pay setup screen),
 ///     categories (Settings > Categories), categories:<id> (that list with the category's editor open) and
 ///     categories-refused:<id> (the editor showing a refused delete). On the Mac, settings-categories[:<id>] also opens
-///     the Settings window on its Categories tab, and settings-general, -data, -import and -security on that tab.
+///     the Settings window on its Categories tab, and settings-general, -data, -payees, -import and -security on that tab.
+///     payees is Settings > Payees & tags. attention is Home's "Show all" list of what needs attention.
 ///   - Sheets: add, add-invest, import (the statement import sheet, on Activity), import-mapping (that sheet with its
 ///     column editor open). settings opens the Settings sheet
 ///     on iPhone and the Settings sidebar item on iPad and Mac.
@@ -22,8 +25,14 @@ import AppKit
 ///   - Unknown values log a line and open Home.
 ///
 ///   Once the screen is up (after any push or sheet) the app writes `FINLYNQ_READY <route>` to stderr.
+/// - `FINLYNQ_THEN`: routes to pick after that, a second apart, as a tap in the sidebar (iPad, Mac) or on a tab bar
+///   (iPhone) would: comma-separated, such as `account:4100,account:4101`. `account:<id>` is that account's own
+///   sidebar item. After the last pick the app writes `FINLYNQ_READY <route>` again with that route.
 /// - `FINLYNQ_APPEARANCE`: `light` or `dark` forces the color scheme.
 /// - `FINLYNQ_WINDOW` (Mac): a window size such as `1440x900`.
+/// - `FINLYNQ_SNAPSHOT` (Mac): a file name; once ready the app draws its window into that PNG. It also writes
+///   `FINLYNQ_OVERFLOW <route> <fitting size> > <window size>` when the window's content needs more room than the
+///   window has, the sign of a page that sizes itself to its rows instead of scrolling.
 struct DebugRoute {
     enum Sheet: Equatable { case add(AddModel.Kind), settings, importStatement }
 
@@ -36,6 +45,13 @@ struct DebugRoute {
     /// (with the server's delete refusal shown) or, in the Mac Settings window, `settings-categories:<id>`.
     var editCategory: Int? { name.contains("categories") ? name.split(separator: ":").last.flatMap { Int($0) } : nil }
     var showsRefusal: Bool { name.hasPrefix("categories-refused:") }
+    /// The day `calendar:<YYYY-MM-DD>` picks.
+    var calendarDay: Date? { name.hasPrefix("calendar:") ? APIDate.parse(String(name.dropFirst(9))) : nil }
+    /// The sidebar item a `FINLYNQ_THEN` pick selects: an account's own item for `account:<id>`, else the route's root.
+    var sidebarPick: RootView.SidebarItem {
+        if name.hasPrefix("account:"), let id = Int(name.dropFirst(8)) { return .account(id) }
+        return sidebar
+    }
     /// Sign-in and setup replace the whole window, so FinlynqApp draws them instead of RootView.
     var isStandalone: Bool { name == "signin" || name == "setup" }
     /// On iPhone, Investments and Debts are pushed from the Wealth tab; iPad and Mac have sidebar items for them.
@@ -45,6 +61,10 @@ struct DebugRoute {
 
     /// The route from `FINLYNQ_ROUTE`, or nil when it is unset.
     static let current: DebugRoute? = env["FINLYNQ_ROUTE"].map { DebugRoute($0) }
+    /// The picks from `FINLYNQ_THEN`, in order.
+    static let then: [DebugRoute] = (env["FINLYNQ_THEN"] ?? "").split(separator: ",").map { DebugRoute(String($0)) }
+    /// Posted on the main thread for each `FINLYNQ_THEN` pick, with the route as the object. RootView applies it.
+    static let pick = Notification.Name("FinlynqDebugPick")
 
     static var colorScheme: ColorScheme? {
         switch env["FINLYNQ_APPEARANCE"] {
@@ -56,16 +76,74 @@ struct DebugRoute {
 
     private static var isReady = false
 
-    /// Tells `scripts/screens.sh` that the route's screen is on screen. Writes once per launch.
+    /// Tells a screenshot script that the route's screen is on screen, then makes the `FINLYNQ_THEN` picks. Writes once
+    /// per launch, and once more after the last pick.
     static func markReady() {
         guard let current, !isReady else { return }
         isReady = true
-        FileHandle.standardError.write(Data("FINLYNQ_READY \(current.name)\n".utf8))
+        log("FINLYNQ_READY \(current.name)")
+        guard let last = then.last else { return settle(current.name) }
+        Task {
+            for route in then {
+                try? await Task.sleep(for: .seconds(1))
+                NotificationCenter.default.post(name: pick, object: route)
+            }
+            try? await Task.sleep(for: .seconds(1))
+            log("FINLYNQ_READY \(last.name)")
+            settle(last.name)
+        }
     }
+
+    private static func log(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
+
+    private static func settle(_ route: String) {
+        #if os(macOS)
+        if let path = env["FINLYNQ_SNAPSHOT"] {
+            // Draws the window into a PNG from inside the app, so a capture works without Screen Recording and
+            // while the screen is locked. Waits for data and animations to settle first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { snapshot(to: path, route: route) }
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private static func snapshot(to path: String, route: String) {
+        // The Settings window for the settings routes, else the main window (the widest).
+        let visible = NSApp.windows.filter(\.isVisible)
+        let settings = current?.name.hasPrefix("settings-") == true
+        let main = settings ? visible.min { $0.frame.width < $1.frame.width } : visible.max { $0.frame.width < $1.frame.width }
+        // A sheet is its own window, so a route that opens one (add, budget-rules) captures the sheet.
+        let window = main?.attachedSheet ?? main
+        if let content = window?.contentView {
+            let fit = content.fittingSize, room = content.bounds.size
+            if fit.height > room.height + 1 || fit.width > room.width + 1 {
+                log("FINLYNQ_OVERFLOW \(route) \(Int(fit.width))x\(Int(fit.height)) > \(Int(room.width))x\(Int(room.height))")
+            }
+        }
+        guard let view = window?.contentView?.superview ?? window?.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        // The sandbox only lets the app write inside its container, so the file goes to its temporary folder under
+        // the given name, and the log line says where.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent((path as NSString).lastPathComponent)
+        do {
+            try rep.representation(using: .png, properties: [:])?.write(to: url)
+            FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT \(url.path)\n".utf8))
+        } catch {
+            FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT failed: \(error.localizedDescription)\n".utf8))
+        }
+    }
+    #endif
 
     /// A category's spending this month so far, as Insights' Month period opens it.
     private static func spending(_ id: Int) -> AppRoute {
         .categorySpending(id, start: BudgetModel.monthKey(Fixtures.today) + "-01", end: APIDate.string(Fixtures.today))
+    }
+
+    /// account-edit is the account page with its editor open (AccountDetailView); budget-line, budget-rules and
+    /// budget-rule are the category with a sheet open.
+    private static func detailKey(_ key: String) -> String {
+        key == "account-edit" ? "account" : key.hasPrefix("budget-") ? "category" : key
     }
 
     init(_ value: String) {
@@ -81,7 +159,7 @@ struct DebugRoute {
         ]
         // Pushed screens and the root they are pushed from.
         let pushes: [String: (String, AppRoute)] = [
-            "review": ("activity", .review),
+            "review": ("activity", .review), "payees": ("home", .payeesTags), "attention": ("home", .attention),
             "statement": ("insights", .statement), "netWorth": ("insights", .netWorth), "tax": ("insights", .tax),
             "applepay": ("home", .applePay), "categories": ("home", .categories), "settings-categories": ("home", .categories)
         ]
@@ -93,12 +171,14 @@ struct DebugRoute {
             "spending": ("insights", Self.spending)
         ]
         var root = "home"
-        if roots[key] != nil, arg == nil {
+        if roots[key] != nil, arg == nil || calendarDay != nil {
             root = key
         } else if let push = pushes[key], arg == nil {
             root = push.0
             pushed = push.1
-        } else if let detail = details[key], let id = arg.flatMap({ Int($0) }) {
+        } else if let detail = details[Self.detailKey(key)], let id = arg.flatMap({ Int($0) }) {
+            // budget-line, budget-rules and budget-rule:<id> are the category with its Budget sheet (Mac: popover),
+            // rules page or rule editor open (CategoryDetailView).
             root = detail.0
             pushed = detail.1(id)
         } else if key == "holding", let arg, !arg.isEmpty {
@@ -111,7 +191,7 @@ struct DebugRoute {
             sheet = .importStatement
         } else if value == "settings" {
             sheet = .settings
-        } else if isStandalone || ["settings-general", "settings-data", "settings-import", "settings-security"].contains(value) {
+        } else if isStandalone || ["general", "data", "payees", "import", "security"].map({ "settings-" + $0 }).contains(value) {
             // The Mac Settings tabs open in their own window over Home (DebugOpenSettings).
             root = "home"
         } else {
@@ -132,6 +212,17 @@ extension View {
     /// push goes through it, as a tap on a row does.
     func debugStack(tab: RootView.Tab?, path: Binding<NavigationPath>) -> some View {
         modifier(DebugStack(tab: tab, path: path))
+    }
+
+    /// `calendar:<YYYY-MM-DD>`: selects the day's first transaction once the month loads, which picks the day in the
+    /// Mac calendar (its day table follows the inspector's row).
+    func debugCalendarDay(_ store: ActivityStore) -> some View {
+        onChange(of: store.rows) {
+            guard let day = DebugRoute.current?.calendarDay,
+                  let row = store.rows.first(where: { $0.date.prefix(10) == APIDate.string(day) }) else { return }
+            store.selected = row.id
+            store.selection = [row.id]
+        }
     }
 
     /// Presents the debug route's add sheet.
@@ -233,6 +324,36 @@ private struct DebugSheet: ViewModifier {
                 if case .add(let kind) = DebugRoute.current?.sheet { self.kind = kind }
                 importing = DebugRoute.current?.sheet == .importStatement
             }
+    }
+}
+extension ShellPlace {
+    /// A `FINLYNQ_THEN` pick: the route's tab and push with tabs (iPhone), else its sidebar item and push.
+    mutating func debugPick(_ object: Any?, tab: Binding<RootView.Tab>, tabs: Bool) {
+        guard let route = object as? DebugRoute else { return }
+        if tabs {
+            tab.wrappedValue = route.tab
+            if let push = route.pushed ?? route.phonePush { tabPaths[route.tab, default: NavigationPath()].append(push) }
+            return
+        }
+        sidebar = route.sidebarPick
+        detailPath = NavigationPath()
+        debtsLoan = nil
+        if route.sidebarPick == route.sidebar, let push = route.pushed { detailPath.append(push) }
+    }
+}
+
+/// The last write fixture mode answered, as a hidden text element (`fixtureLastWrite`) UI tests read to check what a
+/// save sent. "none" before the first write.
+struct FixtureLastWrite: View {
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        if let fixtures = session.api.fixtures {
+            Text(fixtures.writes.last?.line ?? "none")
+                .font(.system(size: 1)).opacity(0.01).frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("fixtureLastWrite")
+        }
     }
 }
 #endif

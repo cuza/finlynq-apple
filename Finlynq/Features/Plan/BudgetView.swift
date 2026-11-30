@@ -132,7 +132,7 @@ struct BudgetView: View {
     }
 
     private func barColor(_ row: BudgetRow, _ budget: BudgetMonth) -> Color {
-        switch BudgetModel.lineStatus(spent: row.line.actual, budget: row.line.budgeted ?? 0) {
+        switch BudgetModel.lineStatus(spent: row.line.actual, budget: row.line.available) {
         case .over: Theme.overBar
         case .warn: Theme.spendBar
         case .ok: color(of: row.group.name, budget)
@@ -145,10 +145,9 @@ struct BudgetView: View {
 
     /// "Paid", "$188 left" or "$14 over", in the status color. Warnings are semibold.
     private func leftLabel(_ line: BudgetMonth.Line) -> Text {
-        let budgeted = line.budgeted ?? 0
-        guard budgeted > 0 else { return Text("\(line.actual.wholeMoney(currency)) spent").foregroundStyle(Theme.secondary) }
-        let left = budgeted - line.actual
-        switch BudgetModel.lineStatus(spent: line.actual, budget: budgeted) {
+        guard line.isBudgeted else { return Text("\(line.actual.wholeMoney(currency)) spent").foregroundStyle(Theme.secondary) }
+        let left = line.remaining
+        switch BudgetModel.lineStatus(spent: line.actual, budget: line.available) {
         case .over: return Text("\((-left).wholeMoney(currency)) over").fontWeight(.semibold).foregroundStyle(Theme.negative)
         case .warn: return Text("\(left.wholeMoney(currency)) left").fontWeight(.semibold).foregroundStyle(Theme.warning)
         case .ok: return Text(left == 0 ? "Paid" : "\(left.wholeMoney(currency)) left").foregroundStyle(Theme.secondary)
@@ -156,9 +155,7 @@ struct BudgetView: View {
     }
 
     private func perDay(_ left: Double) -> String {
-        let days = BudgetModel.daysRemaining(today: Fixtures.today, month: month)
-        let amount = BudgetModel.leftPerDay(left: left, today: Fixtures.today, month: month)
-        return "\(days) \(days == 1 ? "day" : "days") \u{00B7} \(amount.wholeMoney(currency))/day"
+        BudgetModel.perDayText(left: left, today: Fixtures.today, month: month, currency: currency)
     }
 
     private func legend(_ budget: BudgetMonth, limit: Int) -> some View {
@@ -187,7 +184,7 @@ struct BudgetView: View {
 
     @discardableResult
     private func save(_ line: BudgetMonth.Line, amount: Double?) async -> Bool {
-        guard let id = line.categoryId ?? Int(line.key.dropFirst(2)) else { return false }
+        guard let id = BudgetModel.categoryId(line) else { return false }
         do {
             try await session.api.setBudget(categoryId: id, month: monthKey, amount: amount)
             await session.didSave()
@@ -205,7 +202,7 @@ extension BudgetView {
 
     private func summaryCard(_ budget: BudgetMonth) -> some View {
         let summary = budget.summary
-        let left = summary.plannedSpending - summary.spent
+        let left = budget.spendingTotal.remaining
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(left >= 0 ? "Left to spend" : "Over budget").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
@@ -287,13 +284,13 @@ extension BudgetView {
     private func lineRow(_ row: BudgetRow, _ budget: BudgetMonth, highlighted: Bool = false, detail: Bool = false) -> some View {
         let icon = Icons.category(row.line.name)
         let label = leftLabel(row.line)
-        let budgeted = row.line.budgeted ?? 0
+        let budgeted = BudgetModel.barBudget(row.line)
         return HStack(alignment: detail ? .top : .center, spacing: 14) {
             IconTile(symbol: icon.0, tint: icon.1, background: highlighted ? Theme.card : icon.1.opacity(0.14), size: detail ? 36 : 34)
             VStack(spacing: detail ? 8 : 9) {
                 HStack(alignment: detail ? .center : .firstTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.line.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(detail ? 2 : 1)
+                        BudgetLineTitle(line: row.line, currency: currency, lineLimit: detail ? 2 : 1)
                         if detail && budgeted > 0 {
                             Text("\(row.line.actual.wholeMoney(currency)) spent of \(budgeted.wholeMoney(currency))")
                                 .font(.footnote).foregroundStyle(Theme.secondary).monospacedDigit()
@@ -347,6 +344,7 @@ extension BudgetView {
                 if let segment { SegmentBar("Plan page", options: PlanSegment.options, selection: segment) }
                 summaryCard(budget)
                 chips(budget)
+                BudgetRulesLegend(lines: rows(budget).map(\.line)).frame(maxWidth: .infinity, alignment: .leading)
                 linesCard(budget, select: false)
             }
             .padding(.horizontal, 20).padding(.top, 4)
@@ -362,6 +360,7 @@ extension BudgetView {
                     MonthStepper(month: $month)
                     summaryCard(budget)
                     chips(budget)
+                    BudgetRulesLegend(lines: list.map(\.line))
                     linesCard(budget, select: true)
                 }
                 .padding(.leading, 28).padding(.trailing, 14).padding(.vertical, 12)
@@ -390,6 +389,7 @@ extension BudgetView {
                 }
                 portraitSummary(budget)
                 chips(budget)
+                BudgetRulesLegend(lines: split.over.map(\.line) + split.onTrack.map(\.line))
                 // Over budget and on track side by side when both fit and both have rows (DuoInnerBudget), else one
                 // list with the over-budget rows first (iPadPBudget).
                 if split.over.isEmpty || split.onTrack.isEmpty { single } else {
@@ -410,7 +410,7 @@ extension BudgetView {
     /// Left to spend on its own line; spent and the daily figure below it.
     private func portraitSummary(_ budget: BudgetMonth) -> some View {
         let summary = budget.summary
-        let left = summary.plannedSpending - summary.spent
+        let left = budget.spendingTotal.remaining
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(left >= 0 ? "Left to spend" : "Over budget").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
@@ -468,16 +468,12 @@ extension BudgetView {
 
     #endif
 
-    private var fillRequest: BudgetFillRequest {
-        BudgetFillRequest(months: [monthKey], source: .init(months: 3), overwrite: true, preview: true)
-    }
-
     /// Asks the server what the fill would write; nothing is saved until the preview is confirmed.
     private func previewFill() async {
         filling = true
         defer { filling = false }
         do {
-            fillPreview = try await session.api.fillBudgets(fillRequest)
+            fillPreview = try await session.api.fillBudgets(BudgetModel.fillRequest(month: monthKey, preview: true))
         } catch {
             saveError = error.localizedDescription
         }
@@ -486,10 +482,8 @@ extension BudgetView {
     private func applyFill() async {
         filling = true
         defer { filling = false }
-        var request = fillRequest
-        request.preview = false
         do {
-            _ = try await session.api.fillBudgets(request)
+            _ = try await session.api.fillBudgets(BudgetModel.fillRequest(month: monthKey, preview: false))
             await session.didSave()
         } catch {
             saveError = error.localizedDescription

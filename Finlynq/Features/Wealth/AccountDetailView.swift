@@ -17,6 +17,8 @@ struct AccountDetailView: View {
     @State private var notice: String?
     /// The wide layout's transactions past the first few days.
     @State var showAllRows = false
+    /// The `account-edit:<id>` debug route opened the editor once.
+    @State private var debugEdited = false
 
     struct AccountData {
         let balance: Dashboard.Balance
@@ -28,6 +30,8 @@ struct AccountDetailView: View {
         let today: Date
         /// Bank statement balance against Finlynq's. Nil when the request failed.
         var check: BalanceSummary?
+        /// Card charges the bank feed saw but the bank hasn't posted; empty without a feed, or when locked (423).
+        var pending: [PendingCharge] = []
     }
 
     var body: some View {
@@ -52,8 +56,10 @@ struct AccountDetailView: View {
             #endif
         }
         .background(Theme.page)
-        // iPadAccount.dc.html: the group and currency sit with the title, so the columns start at the top.
-        .pushedPageTitle(data?.balance.name ?? "Account", subtitle: data.map(subtitle))
+        // iPadAccount.dc.html: the logo, the alias, the group and currency sit with the title, so the columns start at the
+        // top. MacAccount.dc.html puts the logo and alias in the toolbar.
+        .pushedPageTitle(data?.balance.name ?? "Account", subtitle: data.map(subtitle), alias: data?.balance.shownAlias,
+                         logo: data.map { AnyView(AccountLogo($0.balance, size: Self.titleLogoSize)) })
         .navigationDestination(for: Transaction.self) { transaction in
             TransactionDetailView(transaction: transaction, embedded: false) { Task { await session.didSave() } }
                 .measuresLayoutWidth()
@@ -80,7 +86,15 @@ struct AccountDetailView: View {
                 Button("Edit", systemImage: "pencil") { edit() }.pageActionLabel().disabled(data == nil)
             }
         }
-        .task(id: "\(session.revision)|\(period)") { await load() }
+        .task(id: "\(session.revision)|\(period)") {
+            await load()
+            #if DEBUG
+            if DebugRoute.current?.name == "account-edit:\(id)", !debugEdited {
+                debugEdited = true
+                edit()
+            }
+            #endif
+        }
         .refreshable { await load() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .data]) { result in
             Task { await upload(result) }
@@ -94,11 +108,7 @@ struct AccountDetailView: View {
 
     private func content(_ data: AccountData) -> some View {
         VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(subtitle(data)).font(.subheadline).foregroundStyle(Theme.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4).padding(.top, -10)
+            header(data)
             balanceCard(data)
             flowsCard(data)
             if let check = data.check { BalanceCheckCard(check: check, currency: data.balance.currency) }
@@ -112,7 +122,7 @@ struct AccountDetailView: View {
 
     /// "Banks · USD": the account's group and currency.
     func subtitle(_ data: AccountData) -> String {
-        [data.balance.accountGroup, data.balance.currency].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
+        WealthModel.subtitle(data.balance)
     }
 
     func balanceCard(_ data: AccountData) -> some View {
@@ -230,6 +240,7 @@ struct AccountDetailView: View {
         } else if groups.isEmpty {
             EmptyState(title: "No transactions", message: "Transactions in this account appear here.", symbol: "tray")
         }
+        PendingChargesGroup(charges: data.pending, currency: data.balance.currency, today: data.today)
         ForEach(groups, id: \.day) { group in
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -260,30 +271,14 @@ struct AccountDetailView: View {
     func reload() { Task { await load() } }
 
     private func load() async {
-        let api = session.api
         do {
-            let dashboard = try await api.dashboard()
-            guard let balance = dashboard.balances.first(where: { $0.accountId == id }) else {
+            guard let loaded = try await AccountData.load(
+                api: session.api, id: id, period: period, accounts: session.accounts, today: Fixtures.today
+            ) else {
                 error = "This account no longer exists."
                 return
             }
-            async let history = try? api.netWorthHistory(period: period, accountId: id)
-            async let page = try? api.transactions(TransactionQuery(accountId: id, limit: 100))
-            async let summary = try? api.balanceSummary(accountId: id)
-            var account = session.accounts.first { $0.id == id }
-            if account == nil { account = (try? await api.accounts())?.first { $0.id == id } }
-            let points = await history
-            let rows = await page
-            if points == nil { WealthView.log.error("account history failed for \(id)") }
-            if rows == nil { WealthView.log.error("account transactions failed for \(id)") }
-            let rate = WealthModel.nativeRate(balance)
-            data = AccountData(
-                balance: balance, account: account,
-                history: points.map { WealthModel.accountSeries($0.series, accountId: id, toNative: rate) } ?? [],
-                historyFailed: points == nil,
-                rows: rows?.data.filter { $0.accountId == id } ?? [], rowsFailed: rows == nil, today: Fixtures.today,
-                check: await summary
-            )
+            data = loaded
             error = nil
         } catch is CancellationError {
         } catch {
@@ -378,82 +373,33 @@ struct BalanceCheckCard: View {
     }
 }
 
-// MARK: Edit
-
-/// Renames, regroups or archives an account with `PUT /api/accounts`. Import settings are changed on the website.
-struct EditAccountSheet: View {
-    let balance: Dashboard.Balance
-    let account: Account?
-    @Environment(Session.self) private var session
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var alias = ""
-    @State private var group = ""
-    @State private var archived = false
-    @State private var isInvestment = false
-    @State private var saving = false
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                    TextField("Short name (optional)", text: $alias)
-                    TextField("Group", text: $group)
-                    Toggle("Archived", isOn: $archived)
-                }
-                if balance.accountType == "A" {
-                    Section {
-                        Toggle("Investment account", isOn: $isInvestment)
-                    } footer: {
-                        Text("Investment accounts hold securities and show on Investments. "
-                            + "Every transaction in one names a holding or cash.")
-                    }
-                }
-                Section {
-                    LabeledContent("Currency", value: balance.currency)
-                    LabeledContent("Imports", value: account?.mode?.capitalized ?? "Not set")
-                } footer: {
-                    Text("Change the import mode, CSV mapping and cash sleeves on the Finlynq website.")
-                }
-                if let error { Text(error).foregroundStyle(Theme.negative) }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Edit account")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || saving)
-                }
-            }
-            .onAppear {
-                name = account?.name ?? balance.accountName ?? ""
-                alias = account?.alias ?? balance.alias ?? ""
-                group = balance.accountGroup
-                archived = balance.archived
-                isInvestment = account?.isInvestment ?? balance.isInvestment
-            }
-        }
+extension AccountDetailView {
+    /// The logo beside the title: in the bar in iPad landscape and on the Mac.
+    fileprivate static var titleLogoSize: CGFloat {
         #if os(macOS)
-        .frame(minWidth: 420, minHeight: 360)
+        22
+        #else
+        44
         #endif
     }
 
-    private func save() async {
-        saving = true
-        defer { saving = false }
-        let trimmedAlias = alias.trimmingCharacters(in: .whitespaces)
-        do {
-            try await session.api.updateAccount(AccountUpdate(
-                id: balance.accountId, name: name.trimmingCharacters(in: .whitespaces),
-                alias: trimmedAlias.isEmpty ? nil : trimmedAlias, group: group.trimmingCharacters(in: .whitespaces), archived: archived,
-                isInvestment: isInvestment
-            ))
-            await session.didSave()
-            dismiss()
-        } catch {
-            self.error = error.localizedDescription
+    /// Account.dc.html: the logo, the name with its alias in grey, and the group and currency under them. The bar has no
+    /// title on these widths (`pushedPageTitle` with a logo). The Mac puts the logo and name in its toolbar.
+    fileprivate func header(_ data: AccountData) -> some View {
+        HStack(spacing: 12) {
+            #if os(iOS)
+            AccountLogo(data.balance, size: 48)
+            #endif
+            VStack(alignment: .leading, spacing: 2) {
+                #if os(iOS)
+                Text.account(data.balance.name, alias: data.balance.shownAlias, aliasFont: .system(size: 22))
+                    .font(.largeTitle.bold()).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                #endif
+                Text(subtitle(data)).font(.subheadline).foregroundStyle(Theme.secondary)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
 }

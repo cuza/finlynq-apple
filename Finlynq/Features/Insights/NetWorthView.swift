@@ -81,12 +81,14 @@ struct NetWorthView: View {
 
     var body: some View {
         Reloader(id: "\(period)|\(session.revision)", source: "net worth") {
-            try await session.api.netWorthHistory(period: period)
+            // The server has no 1m, so 1M asks for 6m and keeps the last month.
+            try await session.api.netWorthHistory(period: HomeModel.requestPeriod(period))
         } content: { history in
+            let series = HomeModel.trim(history.series, period: period, today: Fixtures.today)
             if usesWideLayout {
-                MacNetWorth(page: self, series: history.series)
+                MacNetWorth(page: self, series: series)
             } else {
-                content(history.series)
+                content(series)
             }
         }
         .background(Theme.page)
@@ -324,9 +326,12 @@ struct NetWorthView: View {
     }
 }
 
-/// iPadInsights.dc.html: net worth today, its change over the year, assets and debts, and the year's chart.
+/// iPadInsights.dc.html: net worth today, its change over the picked period, assets and debts, and the period's chart.
 struct NetWorthOverview: View {
-    let history: NetWorthHistory?
+    /// The period's points, or nil when the history failed to load.
+    let series: [NetWorthHistory.Point]?
+    /// "in 3 months", after the change.
+    let span: String
     let dashboard: Dashboard?
     let currency: String
     /// iPad portrait: the value on its own line, the change and the split under it.
@@ -348,21 +353,20 @@ struct NetWorthOverview: View {
                     layout {
                         Text(dashboard.netWorth.wholeMoney(currency)).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text)
                             .monospacedDigit().fixedSize()
-                        if let series = history?.series, let change = HomeModel.change(series) {
+                        if let series, let change = HomeModel.change(series) {
                             let text = HomeModel.signedChange(change.amount, percent: change.percent, currency: currency)
-                            let span = HomeModel.sinceLabel(series, period: "1y") ?? "in 1 year"
                             ChangePill(text: text + " " + span, isUp: change.amount >= 0)
                         }
                         Text("Assets \(split.assets.wholeMoney(currency)) \u{00B7} Debts \(abs(split.debts).wholeMoney(currency))")
                             .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit()
                     }
                 }
-                if let series = history?.series, series.count > 1 {
+                if let series, series.count > 1 {
                     TimeSeriesChart(points: series.map { ValuePoint(day: $0.day, value: $0.value) }, height: 170, xAxis: .months(5),
                                 yAxis: .leading(4), currency: currency, smooth: true, fillOpacity: 0.08)
                     .accessibilityLabel("Net worth over time")
                 } else {
-                    Text(history == nil ? "Couldn't load net worth history." : "Not enough history yet.")
+                    Text(series == nil ? "Couldn't load net worth history." : "Not enough history yet.")
                         .font(.subheadline).foregroundStyle(Theme.secondary)
                 }
             }

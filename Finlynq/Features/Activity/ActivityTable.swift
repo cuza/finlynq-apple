@@ -48,6 +48,7 @@ struct ActivityTable: View {
         } message: {
             Text("This cannot be undone.")
         }
+        .writeErrorAlert(store)
         .fileExporter(
             isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
             document: export, contentType: .commaSeparatedText, defaultFilename: exportName
@@ -132,7 +133,7 @@ struct ActivityTable: View {
             TableColumn("Payee", value: \.title) { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
             TableColumn("Category") { row in CategoryPill(transaction: row) }
                 .width(min: 120, ideal: 180)
-            TableColumn("Account", value: \.account) { row in Text(row.account).foregroundStyle(.secondary).lineLimit(1) }
+            TableColumn("Account", value: \.account) { row in AccountCell(transaction: row) }
                 .width(min: 100, ideal: 170)
             TableColumn("Amount", value: \.amount) { row in
                 Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.medium).monospacedDigit()

@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// MacAccount.dc.html: four totals, the balance chart, a sortable transactions table with each row's balance after it,
-/// and the bank check, details, import settings and this month's top categories in a side panel. Double-clicking a row
-/// opens the transaction.
+/// and the bank check, details, import settings and this month's top categories in a side panel. Pending card charges
+/// are the table's first section. Double-clicking a posted row opens the transaction.
 struct MacAccountDetail: View {
     @Environment(Session.self) private var session
     let page: AccountDetailView
@@ -18,17 +18,11 @@ struct MacAccountDetail: View {
 
     private var currency: String { data.balance.currency }
     private var isLiability: Bool { data.balance.isLiability }
-    /// The account's rows in today's month.
-    private var thisMonth: [Transaction] {
-        let key = APIDate.string(data.today).prefix(7)
-        return data.rows.filter { $0.date.hasPrefix(key) }
-    }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
-                Text([data.balance.accountGroup, currency, data.account?.alias ?? data.balance.alias ?? ""]
-                    .filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+                Text(WealthModel.subtitle(data.balance))
                     .foregroundStyle(Theme.secondary)
                 totals
                 balanceCard
@@ -81,16 +75,13 @@ struct MacAccountDetail: View {
     // MARK: Totals
 
     private var totals: some View {
-        let charges = thisMonth.filter { $0.amount < 0 }
-        let payments = thisMonth.filter { $0.amount > 0 }
-        let moneyOut = -charges.reduce(0) { $0 + $1.amount }
-        let moneyIn = payments.reduce(0) { $0 + $1.amount }
+        let month = WealthModel.monthTotals(data.rows, today: data.today)
         return HStack(spacing: 12) {
             MacKPI(label: "Balance", value: MoneyText.format(data.balance.balance, currency: currency), detail: isLiability ? "Owed" : nil)
-            MacKPI(label: isLiability ? "Charges" : "Money out", value: MoneyText.format(moneyOut, currency: currency),
-                   detail: "\(charges.count) this month")
-            MacKPI(label: isLiability ? "Payments" : "Money in", value: MoneyText.format(moneyIn, currency: currency),
-                   color: moneyIn > 0 ? Theme.positive : Theme.text, detail: "\(payments.count) this month")
+            MacKPI(label: isLiability ? "Charges" : "Money out", value: MoneyText.format(month.moneyOut, currency: currency),
+                   detail: "\(month.charges) this month")
+            MacKPI(label: isLiability ? "Payments" : "Money in", value: MoneyText.format(month.moneyIn, currency: currency),
+                   color: month.moneyIn > 0 ? Theme.positive : Theme.text, detail: "\(month.payments) this month")
             if let check = data.check {
                 let status = BalanceCheckCard.status(check, currency: currency)
                 MacKPI(label: "Bank check", value: status.text, color: status.tint, detail: check.anchorDate?.monthDay)
@@ -129,7 +120,8 @@ struct MacAccountDetail: View {
             HStack {
                 Text("Transactions").fontWeight(.bold)
                 Spacer()
-                Text("\(rows.count)").foregroundStyle(Theme.secondary).monospacedDigit()
+                Text(data.pending.isEmpty ? "\(rows.count)" : "\(data.pending.count) pending \u{00B7} \(rows.count) posted")
+                    .foregroundStyle(Theme.secondary).monospacedDigit()
             }
             .padding(.horizontal, 16).frame(height: 40)
             Divider()
@@ -137,41 +129,68 @@ struct MacAccountDetail: View {
                 InlineError(message: "Couldn't load transactions") { page.reload() }.padding(16)
                 Spacer(minLength: 0)
             } else {
-                Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                    TableColumn("Date", value: \.date) { row in
-                        Text(row.day.formatted(.dateTime.month(.abbreviated).day())).foregroundStyle(.secondary)
+                let pending = data.pending.enumerated().map { $0.element.tableRow(index: $0.offset) }
+                // Pending rows have negative ids and can't be selected or opened.
+                let posted = Binding { selection } set: { selection = ($0 ?? 0) > 0 ? $0 : nil }
+                Table(of: Transaction.self, selection: posted, sortOrder: $sortOrder) {
+                    columns(balances)
+                } rows: {
+                    if pending.isEmpty {
+                        ForEach(rows) { TableRow($0) }
+                    } else {
+                        Section { ForEach(pending) { TableRow($0) } } header: { MacPendingHeader(charges: data.pending) }
+                        Section { ForEach(rows) { TableRow($0) } } header: { Text("Posted").fontWeight(.semibold) }
                     }
-                    .width(min: 70, ideal: 80)
-                    TableColumn("Payee", value: \.title) { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
-                    TableColumn("Category") { row in CategoryPill(transaction: row) }
-                        .width(min: 110, ideal: 170)
-                    TableColumn("Amount", value: \.amount) { row in
-                        Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.semibold).monospacedDigit()
-                            .foregroundStyle(row.amount > 0 ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .width(min: 90, ideal: 110)
-                    // Numeric alignment puts the header over the right-aligned figures too.
-                    .alignment(.numeric)
-                    TableColumn("Balance") { row in
-                        Text(balances[row.id].map { MoneyText.format($0, currency: currency) } ?? "")
-                            .foregroundStyle(.secondary).monospacedDigit()
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .width(min: 100, ideal: 120)
-                    .alignment(.numeric)
                 }
                 .tableStyle(.inset(alternatesRowBackgrounds: false))
                 .environment(\.defaultMinListRowHeight, 32)
                 .scrollContentBackground(.hidden)
-                .contextMenu(forSelectionType: Int.self) { rowMenu($0) } primaryAction: { ids in
-                    if let id = ids.first { openTransaction(id) }
+                .contextMenu(forSelectionType: Int.self) { rowMenu($0.filter { $0 > 0 }) } primaryAction: { ids in
+                    if let id = ids.first(where: { $0 > 0 }) { openTransaction(id) }
                 }
             }
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.cardBorder))
+    }
+
+    @TableColumnBuilder<Transaction, KeyPathComparator<Transaction>>
+    private func columns(_ balances: [Int: Double]) -> some TableColumnContent<Transaction, KeyPathComparator<Transaction>> {
+        TableColumn("Date", value: \.date) { row in
+            Text(row.day.formatted(.dateTime.month(.abbreviated).day())).foregroundStyle(.secondary)
+        }
+        .width(min: 70, ideal: 80)
+        TableColumn("Payee", value: \.title) { row in
+            Text(row.title).fontWeight(.medium).lineLimit(1).foregroundStyle(row.id < 0 ? Theme.secondary : Theme.text)
+        }
+        TableColumn("Category") { row in
+            if row.id < 0 {
+                Label("Pending", systemImage: "clock").font(.caption).foregroundStyle(Theme.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .overlay(Capsule().strokeBorder(Theme.cardBorder, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                    .help("Pending: not in the balance yet")
+            } else {
+                CategoryPill(transaction: row)
+            }
+        }
+        .width(min: 110, ideal: 170)
+        TableColumn("Amount", value: \.amount) { row in
+            Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.semibold).monospacedDigit()
+                .foregroundStyle(row.id < 0 ? AnyShapeStyle(Theme.secondary)
+                    : row.amount > 0 ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .width(min: 90, ideal: 110)
+        // Numeric alignment puts the header over the right-aligned figures too.
+        .alignment(.numeric)
+        TableColumn("Balance") { row in
+            Text(balances[row.id].map { MoneyText.format($0, currency: currency) } ?? "")
+                .foregroundStyle(.secondary).monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .width(min: 100, ideal: 120)
+        .alignment(.numeric)
     }
 
     // MARK: Panel
@@ -191,15 +210,8 @@ struct MacAccountDetail: View {
     }
 
     private var details: some View {
-        let account = data.account
-        let type = data.balance.isInvestment ? "Investment" : isLiability ? "Liability" : "Asset"
-        let rows: [(String, String?)] = [
-            ("Type", type), ("Group", data.balance.accountGroup), ("Currency", currency),
-            ("Alias", account?.alias ?? data.balance.alias), ("Note", account?.note)
-        ]
-        let shown = rows.compactMap { label, value in value.flatMap { $0.isEmpty ? nil : (label, $0) } }
-        return section("Details") {
-            ForEach(shown, id: \.0) { label, value in
+        section("Details") {
+            ForEach(WealthModel.details(data.balance, account: data.account), id: \.label) { label, value in
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
                     Text(label).foregroundStyle(Theme.secondary).frame(width: 80, alignment: .leading)
@@ -232,15 +244,11 @@ struct MacAccountDetail: View {
 
     /// This month's spending on the account by category, the four largest.
     private var spending: some View {
-        let spent = thisMonth.filter { $0.amount < 0 && !$0.isTransfer }
-        let totals = Dictionary(grouping: spent) { $0.categoryName ?? "Uncategorized" }
-            .map { (name: $0.key, total: -$0.value.reduce(0) { $0 + $1.amount }) }
-            .sorted { $0.total > $1.total }
-            .prefix(4)
+        let totals = WealthModel.topSpending(data.rows, today: data.today)
         let top = max(totals.first?.total ?? 1, 1)
         return section("Where it goes this month") {
             if totals.isEmpty { Text("No spending this month.").foregroundStyle(Theme.secondary) }
-            ForEach(Array(totals), id: \.name) { item in
+            ForEach(totals, id: \.name) { item in
                 VStack(spacing: 4) {
                     HStack {
                         Text(item.name).lineLimit(1)

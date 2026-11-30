@@ -1,37 +1,5 @@
 import SwiftUI
 
-/// Tags as pills; tapping them edits the comma separated text.
-struct TagsField: View {
-    @Binding var tags: String
-    let compact: Bool
-    @FocusState private var editing: Bool
-
-    var body: some View {
-        let list = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        if editing || list.isEmpty {
-            TextField("Comma separated", text: $tags).textFieldStyle(.plain).focused($editing)
-        } else {
-            Button { editing = true } label: {
-                HStack(spacing: compact ? 4 : 6) {
-                    ForEach(list, id: \.self) { tag in
-                        if compact {
-                            Text(tag).font(.system(size: 12)).padding(.horizontal, 6)
-                                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.hairline))
-                        } else {
-                            Text(tag).font(.footnote.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Theme.page, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                }
-                .foregroundStyle(Theme.text)
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Tags: \(list.joined(separator: ", "))")
-        }
-    }
-}
-
 /// "Create a rule for <payee>" with its Create button.
 struct RuleRow: View {
     let name: String

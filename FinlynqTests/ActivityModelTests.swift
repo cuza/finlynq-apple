@@ -107,5 +107,17 @@ struct ActivityModelTests {
         #expect(ActivityModel.tone(group: "Income", type: "I", groups: groups) == .green)
         #expect(ActivityModel.tone(group: nil, type: "E", groups: groups) == .grey)
     }
+
+    @Test func titleFallsBackToTheNoteWhenThePayeeIsEmpty() throws {
+        func title(_ fields: String) throws -> String {
+            let json = #"{"id":1,"date":"2026-11-20","currency":"CAD","amount":-500,"categoryName":"Transfer","#
+            return try JSONDecoder().decode(Transaction.self, from: Data((json + fields + "}").utf8)).title
+        }
+        #expect(try title(#""payee":"","note":"Transfer to Savings","linkId":"a1""#) == "Transfer to Savings")
+        #expect(try title(#""payee":"","note":"","linkId":"a1""#) == "Transfer")
+        #expect(try title(#""payee":"","note":"Opening balance""#) == "Opening balance")
+        #expect(try title(#""payee":"Hydro","note":"October bill""#) == "Hydro")
+        #expect(try title(#""payee":null"#) == "Transfer")
+    }
 }
 // swiftlint:enable force_try

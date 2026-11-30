@@ -26,10 +26,13 @@ final class APIClient {
 
     private let session: URLSession
     let decoder = JSONDecoder()
+    /// Answers every request from a fixture set instead of the network: `FINLYNQ_FIXTURES`'s set by default.
+    let fixtures: FixtureServer?
 
-    /// `session` is injectable so tests can stub the network.
-    init(baseURL: URL, session: URLSession? = nil) {
+    /// `session` is injectable so tests can stub the network, and `fixtures` so they can load a fixture set.
+    init(baseURL: URL, session: URLSession? = nil, fixtures: FixtureServer? = Fixtures.launchSet.map { FixtureServer(set: $0) }) {
         self.baseURL = baseURL
+        self.fixtures = fixtures
         if let session {
             self.session = session
         } else {
@@ -60,7 +63,7 @@ final class APIClient {
         contentType: String = "application/json",
         retry: Bool = true
     ) async throws -> Data {
-        if Fixtures.isEnabled { return try Fixtures.respond(method: method, path: path) }
+        if let fixtures { return try fixtures.respond(method: method, path: path, query: query, body: body) }
         var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         // Sorted so the same query always gives the same URL.
         let items = query.sorted { $0.key < $1.key }.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }

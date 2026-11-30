@@ -12,11 +12,10 @@ struct WealthWideLayout: View {
         HStack(alignment: .top, spacing: 18) {
             VStack(spacing: 8) {
                 group(WealthModel.cashTitle(WealthModel.cash(data.dashboard.balances)), WealthModel.cash(data.dashboard.balances)) {
-                    WideAccountRow(balance: $0, currency: currency, detail: data.cashNotes[$0.accountId], icon: CashSection.icon($0))
+                    WideAccountRow(balance: $0, currency: currency, detail: data.cashNotes[$0.accountId])
                 }
                 group("Investments", WealthModel.investmentAccounts(data.dashboard.balances)) { balance in
-                    WideAccountRow(balance: balance, currency: currency, detail: investmentNote, route: .investments,
-                                   icon: ("chart.line.uptrend.xyaxis", Theme.invest))
+                    WideAccountRow(balance: balance, currency: currency, detail: investmentNote, route: .investments)
                 }
                 group("Debts", WealthModel.debts(data.dashboard.balances), payoffLink: true) { debtRow($0) }
                 if data.failed.contains("loans") { InlineError(message: "Couldn't load loans", retry: retry) }
@@ -40,7 +39,7 @@ struct WealthWideLayout: View {
         if !balances.isEmpty {
             VStack(spacing: 8) {
                 WealthSectionHeader(title: title) {
-                    Text(balances.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: balances.map(\.currency)))
+                    Text(WealthModel.total(balances).total(currency, over: balances.map(\.currency)))
                         .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.text)
                     if payoffLink {
                         NavigationLink("Payoff plan", value: AppRoute.debts)
@@ -57,7 +56,7 @@ struct WealthWideLayout: View {
         let loan = data.loans.first { $0.accountId == balance.accountId }
         guard let loan else {
             let paid = data.cardPayments[balance.accountId].map { "Paid \($0.amount.wholeMoney($0.currency)) on \($0.day.monthDay)" }
-            return WideAccountRow(balance: balance, currency: currency, detail: paid, icon: ("creditcard", Theme.accent))
+            return WideAccountRow(balance: balance, currency: currency, detail: paid)
         }
         let payoff = loan.payoffDate.flatMap(APIDate.parse).map { "Paid off \($0.monthYear)" }
         let payment = WealthModel.payment(loan).wholeMoney(loan.currency) + " a month"
@@ -65,7 +64,7 @@ struct WealthWideLayout: View {
         return WideAccountRow(
             balance: balance, currency: currency,
             detail: [payoff, monthly ? payment : nil].compactMap { $0 }.joined(separator: " \u{00B7} "),
-            route: .loan(loan.id), icon: (DebtsView.symbol(loan), Theme.warning), progress: WealthModel.percentPaid(loan)
+            route: .loan(loan.id), progress: WealthModel.percentPaid(loan)
         )
     }
 
@@ -79,29 +78,29 @@ struct WealthWideLayout: View {
 
     /// "Totals are in INR. Each account also shows its own currency, USD." Nil when every account is in INR.
     private var footnote: String? {
-        let others = Set(data.dashboard.balances.filter { !$0.archived }.map(\.currency)).subtracting([currency]).sorted()
+        let others = WealthModel.otherCurrencies(data.dashboard.balances, display: currency)
         guard !others.isEmpty else { return nil }
         return "Totals are in \(currency). Each account also shows its own currency, "
             + ListFormatter.localizedString(byJoining: others) + "."
     }
 }
 
-/// One account in iPadAccounts.dc.html: a tile, the name and a short note, an optional paid-off bar under the note,
+/// One account in iPadAccounts.dc.html: the logo, the name with its alias and a short note, an optional paid-off bar under the note,
 /// and the balance in the display currency over the account's own.
 private struct WideAccountRow: View {
     let balance: Dashboard.Balance
     let currency: String
     let detail: String?
     var route: AppRoute?
-    let icon: (symbol: String, tint: Color)
     var progress: Double?
 
     var body: some View {
         NavigationLink(value: route ?? .account(balance.accountId)) {
             HStack(spacing: 12) {
-                IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 36)
+                AccountLogo(balance)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(balance.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text.account(balance.name, alias: balance.shownAlias, aliasFont: .subheadline)
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     if let detail, !detail.isEmpty {
                         Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
                     }

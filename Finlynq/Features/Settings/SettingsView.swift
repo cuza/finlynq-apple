@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Settings on iPhone (a sheet from the Home avatar) and iPad (the sidebar's Settings row), per Settings.dc.html:
-/// the profile, display currency, categories and rules, the import address, biometric unlock, export, feedback, sign out
-/// and account deletion. Things only the web does (API keys, connected apps, backups) are a link to the server.
-/// The Mac has its own Settings window (MacSettingsView).
+/// the profile, display currency, categories, payees and tags, rules, the import address, biometric unlock, export,
+/// feedback, sign out and account deletion. Things only the web does (API keys, connected apps, backups) are a link to
+/// the server. The Mac has its own Settings window (MacSettingsView).
 struct SettingsView: View {
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var layoutWidth
@@ -87,6 +87,11 @@ struct SettingsView: View {
         SettingsSection("Money", footer: data.importAddress == nil ? nil : "Forward statement emails to this address to import them.") {
             NavigationLink { CategoriesListView() } label: {
                 SettingsRow("square.grid.2x2", tint: Theme.invest, tile: Theme.investTint, title: "Categories")
+            }
+            Divider()
+            NavigationLink { PayeesTagsView() } label: {
+                SettingsRow("tag", tint: .pink, tile: Color.pink.opacity(0.12), title: "Payees & tags",
+                            value: data.duplicateGroups.flatMap { $0 > 0 ? NameCleanup.plural($0, "duplicate", "duplicates") : nil })
             }
             Divider()
             NavigationLink { RulesListView() } label: {
@@ -247,6 +252,8 @@ struct SettingsData {
     var bankFeed: BankFeedStatus?
     var importAddress: String?
     var importAddressFailed = false
+    /// Groups of payees that look like the same one, for the Payees & tags row.
+    var duplicateGroups: Int?
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
@@ -255,10 +262,12 @@ struct SettingsData {
         async let rules = optionalLoad("rules") { try await api.rules() }
         async let bankFeed = optionalLoad("bank feed status") { try await api.bankFeedStatus() }
         async let address = optionalLoad("import email address") { try await api.importEmailAddress() }
+        async let payees = optionalLoad("payees") { try await api.nameUsage(.payees) }
         let loaded = await address
         return await SettingsData(
             currencies: currencies, rules: rules, bankFeed: bankFeed,
-            importAddress: loaded.flatMap { $0 }, importAddressFailed: loaded == nil
+            importAddress: loaded.flatMap { $0 }, importAddressFailed: loaded == nil,
+            duplicateGroups: payees.map { NameCleanup.groups($0, kind: .payees).count }
         )
     }
 

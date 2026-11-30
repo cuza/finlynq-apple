@@ -303,9 +303,10 @@ struct HomeModelTests {
     @Test func budgetSlicesFoldGroupsPastTheLimitIntoOther() throws {
         func group(_ name: String, budgeted: Double, actual: Double, overLine: Bool = false) -> String {
             let lineActual = overLine ? budgeted + 10 : actual
+            let left = budgeted - lineActual
             return """
             {"key":"g:\(name)","name":"\(name)","budgeted":null,"actual":\(actual),"left":null,"status":"ok","lines":[
-             {"key":"c:\(name)","name":"\(name) line","budgeted":\(budgeted),"actual":\(lineActual),"left":0,"status":"ok"}]}
+             {"key":"c:\(name)","name":"\(name) line","budgeted":\(budgeted),"actual":\(lineActual),"left":\(left),"status":"ok"}]}
             """
         }
         let groups = try JSONDecoder().decode([BudgetMonth.Group].self, from: Data(("[" + [

@@ -26,7 +26,7 @@ nonisolated struct PortfolioOverview: Decodable {
         let unrealizedGainPct: Double?
         let changePct: Double?
         var isCash: Bool { assetType == "cash" }
-        var label: String { symbol ?? name ?? "Holding" }
+        var label: String { symbol?.readable ?? name?.readable ?? "Holding" }
     }
 
     struct Summary: Decodable {

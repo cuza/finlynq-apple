@@ -1,0 +1,48 @@
+{
+  "success": true,
+  "data": {
+    "tags": [
+      {
+        "tag": "weekly",
+        "count": 48
+      },
+      {
+        "tag": "vacation",
+        "count": 12
+      },
+      {
+        "tag": "family",
+        "count": 21
+      },
+      {
+        "tag": "work",
+        "count": 18
+      },
+      {
+        "tag": "weekend",
+        "count": 9
+      },
+      {
+        "tag": "work trip",
+        "count": 6
+      },
+      {
+        "tag": "reimbursable",
+        "count": 5
+      },
+      {
+        "tag": "wedding",
+        "count": 3
+      },
+      {
+        "tag": "networking",
+        "count": 2
+      },
+      {
+        "tag": "gift",
+        "count": 4
+      }
+    ],
+    "locked": false
+  }
+}

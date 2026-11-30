@@ -62,6 +62,25 @@ nonisolated struct ImportColumns: Codable, Hashable {
     /// Date and some money column: enough to read a transaction.
     var isReady: Bool { fields.contains(.date) && fields.contains(where: \.isMoney) }
 
+    /// What a column holds; columns the mapping doesn't reach are skipped.
+    func field(at index: Int) -> Field { index < fields.count ? fields[index] : .skip }
+
+    /// Sets what a column holds, skipping any columns before it that the mapping didn't reach.
+    mutating func set(_ field: Field, at index: Int) {
+        while fields.count <= index { fields.append(.skip) }
+        fields[index] = field
+    }
+
+    /// The editor's line under the preview, and whether it warns: every row read, some unread, or none and why.
+    func status(_ records: [[String]]) -> (text: String, warning: Bool) {
+        let read = read(records)
+        let count = read.rows.count
+        let incoming = read.rows.filter { $0.amount > 0 }.count
+        if read.rows.isEmpty { return (isReady ? "No rows could be read" : "Pick a date column and an amount column", true) }
+        if read.unread == 0 { return ("All \(count) rows read: \(count - incoming) out, \(incoming) in", false) }
+        return ("\(count) of \(count + read.unread) rows read. \(read.unread) have no date or amount.", true)
+    }
+
     // MARK: Reading the file
 
     /// The header row, or "Column 1", "Column 2"... when the file has none.

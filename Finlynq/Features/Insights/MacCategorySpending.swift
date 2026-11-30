@@ -127,9 +127,10 @@ struct MacCategorySpending: View {
                 }
                 .width(min: 90, ideal: 110)
                 TableColumn("Payee", value: \.title) { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
-                TableColumn("Account", value: \.account) { row in Text(row.account).foregroundStyle(.secondary).lineLimit(1) }
+                TableColumn("Account", value: \.account) { row in AccountCell(transaction: row) }
                     .width(min: 100, ideal: 160)
-                TableColumn("Note") { row in Text(row.note ?? "").foregroundStyle(.secondary).lineLimit(1) }
+                // A row without a payee already shows its note as the title.
+                TableColumn("Note") { row in Text(row.note == row.title ? "" : row.note ?? "").foregroundStyle(.secondary).lineLimit(1) }
                     .width(min: 80, ideal: 180)
                 TableColumn("Amount", value: \.amount) { row in
                     Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.medium).monospacedDigit()

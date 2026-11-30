@@ -15,7 +15,7 @@ struct BillPane: View {
     @State private var confirmDelete = false
 
     private var currency: String { session.currency }
-    private var display: Double { bill.displayAmount ?? bill.amount }
+    private var display: Double { BillsModel.amount(bill) }
     private var paused: Bool { bill.status == "paused" }
     private var next: Date? { APIDate.parse(bill.nextDate ?? "") }
 
@@ -45,7 +45,7 @@ struct BillPane: View {
     }
 
     /// The bill's own amount when it is charged in another currency than the display one.
-    private var native: String? { bill.currency == currency ? nil : bill.amount.money(bill.currency) }
+    private var native: String? { BillsModel.native(bill, currency: currency) }
 
     private var header: some View {
         let icon = Icons.bill(name: bill.displayName, category: bill.categoryName, isLoan: false)
@@ -168,13 +168,8 @@ struct BillPane: View {
     private func setPaused(_ pause: Bool) async {
         busy = true
         defer { busy = false }
-        let input = SubscriptionInput(
-            name: bill.displayName, amount: bill.amount, currency: bill.currency, frequency: bill.frequency,
-            categoryId: bill.categoryId, accountId: bill.accountId, nextDate: bill.nextDate, notes: bill.notes,
-            status: pause ? "paused" : "active"
-        )
         do {
-            try await session.api.updateSubscription(id: bill.id, input)
+            try await session.api.updateSubscription(id: bill.id, BillsModel.pauseInput(bill, paused: pause))
             await session.didSave()
         } catch {
             self.error = error.localizedDescription

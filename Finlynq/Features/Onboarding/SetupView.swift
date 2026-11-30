@@ -38,6 +38,32 @@ struct SetupModel {
         if let previous { step = previous }
     }
 
+    /// Saves the step: the display currency when it changed, the sample data, or the starter budget for `month`
+    /// (`YYYY-MM`). Returns false when the step opens the import instead and moves on only after it.
+    func save(currency: String, session: Session, month: String) async throws -> Bool {
+        switch step {
+        case .currency:
+            if currency != session.currency { try await session.setDisplayCurrency(currency) }
+        case .accounts:
+            break
+        case .importData:
+            switch start {
+            case .bank:
+                return false
+            case .sample:
+                try await session.api.loadSampleData()
+                await session.didSave()
+            case .scratch:
+                break
+            }
+        case .budget:
+            for seed in budgetSeeds {
+                try await session.api.seedBudget(categoryName: seed.name, amount: seed.amount, month: month)
+            }
+        }
+        return true
+    }
+
     /// The amounts to seed, in preset order, leaving out zero.
     var budgetSeeds: [(name: String, amount: Double)] {
         Self.budgetPresets.compactMap { preset in
@@ -348,29 +374,8 @@ struct SetupView: View {
         busy = true
         defer { busy = false }
         do {
-            switch model.step {
-            case .currency:
-                if currency != session.currency { try await session.setDisplayCurrency(currency) }
-            case .accounts:
-                break
-            case .importData:
-                switch model.start {
-                case .bank:
-                    importing = true
-                    return
-                case .sample:
-                    try await session.api.loadSampleData()
-                    await session.didSave()
-                case .scratch:
-                    break
-                }
-            case .budget:
-                let month = String(APIDate.string(Fixtures.today).prefix(7))
-                for seed in model.budgetSeeds {
-                    try await session.api.seedBudget(categoryName: seed.name, amount: seed.amount, month: month)
-                }
-            }
-            next()
+            let month = String(APIDate.string(Fixtures.today).prefix(7))
+            if try await model.save(currency: currency, session: session, month: month) { next() } else { importing = true }
         } catch {
             self.error = "Couldn't save this step. \(error.localizedDescription)"
         }

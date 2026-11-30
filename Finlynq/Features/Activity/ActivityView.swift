@@ -18,13 +18,16 @@ struct ActivityView: View {
     /// `store` is the shell's, for the Activity tab and sidebar page, so the search, filters and loaded rows survive a
     /// width class change. Other uses (Calendar, a category's "Show transactions") get their own. `categoryId` starts
     /// the list filtered to that category, on `month` when given. `search` starts it searched, for a payee's rows.
-    init(store: ActivityStore? = nil, showsCalendar: Bool = false, categoryId: Int? = nil, month: Date? = nil, search: String? = nil) {
+    /// `uncategorizedOnly` starts it with the Uncategorized filter on, for Home's uncategorized row.
+    init(store: ActivityStore? = nil, showsCalendar: Bool = false, categoryId: Int? = nil, month: Date? = nil,
+         search: String? = nil, uncategorizedOnly: Bool = false) {
         isShellPage = store != nil
         let store = store ?? ActivityStore()
         if showsCalendar { store.showsCalendar = true }
         if let search { store.search = search }
         if let categoryId { store.categoryId = categoryId }
         if let month { store.month = month }
+        if uncategorizedOnly { store.uncategorizedOnly = true }
         _store = State(initialValue: store)
     }
 
@@ -62,6 +65,7 @@ struct ActivityView: View {
             } message: {
                 Text("This cannot be undone.")
             }
+            .writeErrorAlert(store)
     }
 
     @ViewBuilder

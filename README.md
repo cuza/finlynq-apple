@@ -22,24 +22,25 @@ To sign with your own Apple developer team, create `Config/Local.xcconfig` (it i
 DEVELOPMENT_TEAM = <your team id>
 ```
 
-Without it, the scripts sign the app ad-hoc, which is enough for the simulator and the Mac.
+Without it, pass `CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=` to `xcodebuild` to sign ad-hoc, which is enough for the simulator and the Mac.
 
 ## Tests
 
 ```sh
-OFFLINE=1 scripts/check.sh
+swiftlint --strict
+xcodebuild -project Finlynq.xcodeproj -scheme Finlynq -destination 'platform=macOS' -only-testing:FinlynqTests test
+xcodebuild -project Finlynq.xcodeproj -scheme FinlynqUI -destination 'platform=iOS Simulator,name=iPhone 17' test
 ```
 
-This runs SwiftLint in strict mode, the unit tests, an iOS build and a UI smoke test. Without `OFFLINE=1` it also decodes live responses from the public demo account on finlynq.com. The demo is shared, so the tests only read from it.
+The unit tests run on macOS. The UI tests run the app against the saved responses in `Fixtures/`, with no server.
 
-`FINLYNQ_FIXTURES=1` runs the app on the saved responses in `Fixtures/` with no server. `scripts/screens.sh` screenshots screens in fixture mode next to their designs in `docs/design/`.
+`FINLYNQ_FIXTURES=1` runs the app on those saved responses. They were recorded from the public demo account on finlynq.com.
 
 ## Layout
 
-- `Finlynq/API`: the REST client and models. `docs/api-reference.md` lists every endpoint the app calls.
+- `Finlynq/API`: the REST client and models.
 - `Finlynq/Features`: one folder per screen.
 - `Finlynq/Design`: colors, icons, charts and the width classes that pick a layout.
-- `docs/design`: the approved designs as HTML boards, one per screen and device.
 
 ## License
 

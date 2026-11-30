@@ -51,6 +51,22 @@ struct CategoryEditorTests {
         #expect(draft.input.note == "", "the server takes a string, not null, so clearing needs \"\"")
     }
 
+    /// `GET /api/categories` decrypts only the name, and the server stores whatever note it is sent.
+    @MainActor
+    @Test func anEncryptedNoteIsHiddenAndLeftOutOfTheSave() async throws {
+        let server = FixtureServer(set: "1")
+        let api = APIClient(baseURL: URL(string: "https://fixtures.invalid")!, fixtures: server)
+        var draft = CategoryDraft(try category(8486, "Groceries", group: "Food", note: "v1:Kp6CMcX1:Gq:8iA=="))
+        #expect(draft.note == "")
+        draft.name = "Food shopping"
+        try await api.updateCategory(draft.input)
+        let write = try #require(server.writes.last)
+        #expect(write.method == "PUT" && write.path == "/api/categories")
+        #expect(!write.body.contains("v1:") && !write.body.contains("\"note\""), "\(write.body)")
+        draft.note = "Weekly shop"
+        #expect(draft.input.note == "Weekly shop", "a typed note replaces the hidden one")
+    }
+
     @Test func groupsAreDistinctAndSorted() throws {
         let list = [try category(1, "a", group: "Home"), try category(2, "b", group: "Food"), try category(3, "c", group: "Home")]
         #expect(CategoryDraft.groups(list) == ["Food", "Home"])

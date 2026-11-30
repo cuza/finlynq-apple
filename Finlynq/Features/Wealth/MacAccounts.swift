@@ -23,13 +23,12 @@ struct MacAccounts: View {
 
     private var groups: [Group] {
         let balances = data.dashboard.balances
-        let debts = WealthModel.debts(balances)
-        let isLoan = { (balance: Dashboard.Balance) in data.loans.contains { $0.accountId == balance.accountId } }
+        let cards = WealthModel.cards(balances, loans: data.loans)
         return [
             Group(title: "Cash", rows: WealthModel.cash(balances)),
             Group(title: "Investments", rows: WealthModel.investmentAccounts(balances)),
-            Group(title: "Credit cards", rows: debts.filter { !isLoan($0) }),
-            Group(title: "Loans", rows: debts.filter(isLoan))
+            Group(title: "Credit cards", rows: cards),
+            Group(title: "Loans", rows: WealthModel.debts(balances).filter { debt in !cards.contains { $0.accountId == debt.accountId } })
         ]
         .filter { !$0.rows.isEmpty }
     }
@@ -108,10 +107,9 @@ struct MacAccounts: View {
             .padding(.horizontal, 16).frame(height: 40)
             Table(of: Dashboard.Balance.self, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Account", value: \.name) { row in
-                    let icon = icon(row)
                     HStack(spacing: 8) {
-                        IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 24)
-                        Text(row.name).fontWeight(.semibold).lineLimit(1)
+                        AccountLogo(row, size: 26)
+                        Text.account(row.name, alias: row.shownAlias, aliasFont: .body).fontWeight(.semibold).lineLimit(1)
                     }
                 }
                 .width(min: 150, ideal: 210, max: 280)
@@ -139,7 +137,7 @@ struct MacAccounts: View {
                         HStack {
                             Text(group.title)
                             Spacer()
-                            Text(group.rows.reduce(0) { $0 + $1.convertedBalance }.total(currency, over: group.rows.map(\.currency)))
+                            Text(WealthModel.total(group.rows).total(currency, over: group.rows.map(\.currency)))
                                 .monospacedDigit()
                         }
                         .fontWeight(.semibold).foregroundStyle(Theme.text)
@@ -168,21 +166,13 @@ struct MacAccounts: View {
         return loan(balance).map { .loan($0.id) } ?? .account(id)
     }
 
-    private func icon(_ balance: Dashboard.Balance) -> (symbol: String, tint: Color) {
-        if balance.isLiability { return loan(balance).map { (DebtsView.symbol($0), Theme.warning) } ?? ("creditcard", Theme.accent) }
-        return balance.isInvestment ? ("chart.line.uptrend.xyaxis", Theme.invest) : CashSection.icon(balance)
-    }
-
     /// The bank check for cash, holdings and today's change for the only investment account, the latest payment for a
     /// card, and the payment and payoff month for a loan.
     private func status(_ balance: Dashboard.Balance) -> String? {
         if balance.isLiability {
             guard let loan = loan(balance) else { return data.cardPayments[balance.accountId].map(WealthModel.lastPaidText) }
-            let monthly = (loan.paymentFrequency ?? "monthly") == "monthly"
-            let payment = monthly ? WealthModel.payment(loan).wholeMoney(loan.currency) + " a month"
-                : WealthModel.paymentLabel(loan, short: false)
             let payoff = loan.payoffDate.flatMap(APIDate.parse).map { "paid off \($0.monthYear)" }
-            return [payment, payoff].compactMap { $0 }.joined(separator: " \u{00B7} ")
+            return [WealthModel.monthlyText(loan), payoff].compactMap { $0 }.joined(separator: " \u{00B7} ")
         }
         guard balance.isInvestment else { return data.cashNotes[balance.accountId] }
         guard WealthModel.investmentAccounts(data.dashboard.balances).count == 1, let overview = data.overview else { return nil }

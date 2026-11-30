@@ -26,7 +26,7 @@ struct MacInsights: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 14) {
-                    NetWorthOverview(history: data.netWorth, dashboard: data.dashboard, currency: currency)
+                    insights.netWorthOverview(data)
                     reports.frame(width: 420)
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,25 +39,24 @@ struct MacInsights: View {
     // MARK: Totals
 
     private var totals: some View {
+        // Every tile covers the picked period.
         let spent = insights.spends(data).total
-        let months = insights.lastYear
-        let byMonth = Dictionary(data.year.timeseries.map { ($0.period, $0) }) { first, _ in first }
-        let income = months.reduce(0) { $0 + (byMonth[$1]?.income ?? 0) }
-        let spending = months.reduce(0) { $0 + (byMonth[$1]?.expenses ?? 0) }
-        // "Salary and interest": the two largest income categories, the second in lower case mid-sentence.
-        let top = data.year.income.sorted { $0.total > $1.total }.prefix(2).map(\.name)
-        let sources = top.prefix(1) + top.dropFirst().map { $0.lowercased() }
-        let saved = insights.savedThisYear(data)
+        let (income, spending) = insights.model.periodTotals(year: data.year, custom: data.custom)
+        let kept = income - spending
+        let saved = StatementModel.savingsRate(income: income, expenses: spending)
+        let months = insights.model.selection(year: data.year, custom: data.custom).months.count
         let day = Calendar(identifier: .gregorian).component(.day, from: Fixtures.today)
+        let period = insights.periodLabel
         return HStack(spacing: 12) {
-            MacKPI(label: "Spent \(insights.periodLabel)", value: spent.wholeMoney(currency),
-                   detail: insights.periodKind == .month ? "So far, \(day) days in" : nil)
-            MacKPI(label: "Income, 12 months", value: income.wholeMoney(currency), color: Theme.positive,
-                   detail: sources.isEmpty ? nil : sources.joined(separator: " and "))
-            MacKPI(label: "Spending, 12 months", value: spending.wholeMoney(currency),
-                   detail: "\((spending / 12).wholeMoney(currency)) a month")
+            MacKPI(label: "Spent \(period)", value: spent.wholeMoney(currency),
+                   detail: insights.periodKind == .month ? "So far, \(day) days in"
+                       : months > 1 ? "\((spent / Double(months)).wholeMoney(currency)) a month" : nil)
+            MacKPI(label: "Income \(period)", value: income.wholeMoney(currency), color: Theme.positive,
+                   detail: InsightsModel.incomeSources(data.custom ?? data.year))
+            MacKPI(label: "Kept \(period)", value: kept.signedWhole(currency), color: kept >= 0 ? Theme.positive : Theme.negative,
+                   detail: "Income less spending")
             MacKPI(label: "Saved", value: saved.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "\u{2013}",
-                   color: (saved ?? 0) >= 0 ? Theme.positive : Theme.negative, detail: "Of income this year")
+                   color: (saved ?? 0) >= 0 ? Theme.positive : Theme.negative, detail: "Of income \(period)")
         }
     }
 

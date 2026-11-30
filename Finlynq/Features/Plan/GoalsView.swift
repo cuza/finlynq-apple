@@ -189,7 +189,7 @@ struct GoalCard: View {
     var body: some View {
         let amounts = GoalModel.amounts(goal)
         let icon = GoalStyle.icon(goal)
-        let fraction = amounts.target > 0 ? amounts.current / amounts.target : 0
+        let fraction = amounts.fraction
         let remaining = max(amounts.target - amounts.current, 0)
         let deadline = GoalStyle.deadline(goal)
         let needed = deadline.map {
@@ -208,7 +208,8 @@ struct GoalCard: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(amounts.current.wholeMoney(amounts.currency)).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
-                    Text("\(GoalModel.isDebt(goal) ? "paid of" : "of") \(amounts.target.wholeMoney(amounts.currency))")
+                    let label = goal.isGrowth ? "grown of" : GoalModel.isDebt(goal) ? "paid of" : "of"
+                    Text("\(label) \(amounts.target.wholeMoney(amounts.currency))")
                         .font(.subheadline).foregroundStyle(Theme.secondary)
                     Spacer()
                     Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.body.weight(.bold)).foregroundStyle(Theme.text)
@@ -230,8 +231,10 @@ struct GoalCard: View {
                 }
                 if !sharing.isEmpty {
                     let account = goal.accounts?.first ?? "an account"
-                    SharedBalanceNote(text: "Shares \(account) with \(sharing.map(\.displayName).joined(separator: ", ")). "
-                        + "Both count the same \(amounts.current.wholeMoney(amounts.currency)).")
+                    // A growth goal counts only what the account gained, so the amounts differ.
+                    let same = ([goal] + sharing).contains(where: \.isGrowth)
+                        ? "" : " Both count the same \(amounts.current.wholeMoney(amounts.currency))."
+                    SharedBalanceNote(text: "Shares \(account) with \(sharing.map(\.displayName).joined(separator: ", "))." + same)
                 }
             }
         }

@@ -14,6 +14,8 @@ struct MacAddForm: View {
     let save: () -> Void
     let cancel: () -> Void
     @State private var rates: ActivityModel.Rates = [:]
+    /// The payee menu is open with a row highlighted: Return picks that row, so the default button gives up Return.
+    @State private var payeeMenuOpen = false
 
     private var accounts: [Account] { session.accounts.filter { !$0.archived } }
     private var account: Account? { session.accounts.first { $0.id == model.accountId } }
@@ -44,7 +46,7 @@ struct MacAddForm: View {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction).tint(.primary)
                 Button(buttonTitle, action: save)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(payeeMenuOpen ? nil : .defaultAction)
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.canSave || model.isSaving)
                     .accessibilityIdentifier("addSave")
@@ -86,9 +88,14 @@ struct MacAddForm: View {
             } else {
                 GridRow {
                     MacAddParts.label("Payee")
-                    TextField("Payee", text: $model.payee, prompt: Text(model.kind.payeePrompt))
-                        .textFieldStyle(.roundedBorder).frame(width: 300)
+                    PayeeField(text: $model.payee, options: $model.payeeOptions, prompt: model.kind.payeePrompt,
+                               menuOpen: $payeeMenuOpen) {
+                        model.pickPayee($0, categories: session.categories)
+                    }
+                    .textFieldStyle(.roundedBorder).frame(width: 300)
                 }
+                // The suggestion menu hangs over the rows below.
+                .zIndex(1)
                 GridRow {
                     MacAddParts.label("Category")
                     Picker("Category", selection: $model.categoryId) {
@@ -178,13 +185,16 @@ enum MacAddParts {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline))
     }
 
-    /// "Visa Rewards · US$".
+    /// The chosen account's logo and a popup of "Visa Rewards · US$".
     static func accountPicker(_ title: String, selection: Binding<Int?>, options: [Account]) -> some View {
-        Picker(title, selection: selection) {
-            Text("Choose an account").tag(Int?.none)
-            ForEach(options) { Text("\($0.displayName) \u{00B7} \(symbol($0.currency))").tag(Int?.some($0.id)) }
+        HStack(spacing: 6) {
+            if let account = options.first(where: { $0.id == selection.wrappedValue }) { AccountLogo(account, size: 16) }
+            Picker(title, selection: selection) {
+                Text("Choose an account").tag(Int?.none)
+                ForEach(options) { Text("\($0.displayName) \u{00B7} \(symbol($0.currency))").tag(Int?.some($0.id)) }
+            }
+            .modifier(Popup())
         }
-        .modifier(Popup())
     }
 
     /// A popup sized to its value, in the text color rather than the app's accent, as the form's other controls.

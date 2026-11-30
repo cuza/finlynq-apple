@@ -20,7 +20,7 @@ nonisolated enum CardMapping {
             // A note often holds a year ("opened 2019"), so a note's 19xx or 20xx never counts as last four digits.
             let isYear = (1900...2099).contains(Int(digits) ?? 0)
             let named = open.filter { account in
-                let fields = [account.name, account.alias] + (isYear ? [] : [account.note])
+                let fields = [account.name, account.alias] + (isYear ? [] : [account.readableNote])
                 return fields.contains { $0.map(words)?.contains(digits) == true }
             }
             if named.count == 1 { return (named[0].id, true) }

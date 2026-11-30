@@ -166,6 +166,36 @@ struct RuleDraft: Identifiable {
         }
         return conditionsOK && actionsOK
     }
+
+    // MARK: Edits
+
+    /// Changing the field resets the test and value to ones that field takes.
+    mutating func setField(_ index: Int, to field: String) {
+        let value: RuleValue? = field == "amount" || field == "account" ? nil : .text("")
+        conditions[index] = RuleCondition(field: field, op: Self.ops(for: field)[0].0, value: value)
+    }
+
+    func text(at index: Int) -> String {
+        if case .text(let text) = conditions[index].value { text } else { "" }
+    }
+
+    /// Currency codes are saved in capitals.
+    mutating func setText(_ index: Int, _ text: String) {
+        conditions[index].value = .text(conditions[index].field == "currency" ? text.uppercased() : text)
+    }
+
+    func number(at index: Int) -> Double? {
+        if case .number(let number) = conditions[index].value { number } else { nil }
+    }
+
+    mutating func setNumber(_ index: Int, _ number: Double?) {
+        conditions[index].value = number.map(RuleValue.number)
+    }
+
+    /// `POST /api/rules` for a new rule, `PUT` with the id for an edit.
+    func save(_ api: APIClient) async throws {
+        if id == nil { try await api.createRule(input) } else { try await api.updateRule(input) }
+    }
 }
 
 private struct RuleEditorSheet: View {
@@ -300,30 +330,16 @@ private struct RuleEditorSheet: View {
 
     // MARK: Bindings
 
-    /// Changing the field resets the test and value to ones that field takes.
     private func fieldBinding(_ index: Int) -> Binding<String> {
-        Binding { draft.conditions[index].field } set: { field in
-            let test = RuleDraft.ops(for: field)[0].0
-            let value: RuleValue? = field == "amount" || field == "account" ? nil : .text("")
-            draft.conditions[index] = RuleCondition(field: field, op: test, value: value)
-        }
+        Binding { draft.conditions[index].field } set: { draft.setField(index, to: $0) }
     }
 
     private func textBinding(_ index: Int) -> Binding<String> {
-        Binding {
-            if case .text(let text) = draft.conditions[index].value { text } else { "" }
-        } set: { text in
-            let field = draft.conditions[index].field
-            draft.conditions[index].value = .text(field == "currency" ? text.uppercased() : text)
-        }
+        Binding { draft.text(at: index) } set: { draft.setText(index, $0) }
     }
 
     private func numberBinding(_ index: Int) -> Binding<Double?> {
-        Binding {
-            if case .number(let number) = draft.conditions[index].value { number } else { nil }
-        } set: { number in
-            draft.conditions[index].value = number.map(RuleValue.number)
-        }
+        Binding { draft.number(at: index) } set: { draft.setNumber(index, $0) }
     }
 
     private func optionalText(_ binding: Binding<String?>) -> Binding<String> {
@@ -334,7 +350,7 @@ private struct RuleEditorSheet: View {
         saving = true
         defer { saving = false }
         do {
-            if draft.id == nil { try await session.api.createRule(draft.input) } else { try await session.api.updateRule(draft.input) }
+            try await draft.save(session.api)
             await session.didSave()
             dismiss()
         } catch {

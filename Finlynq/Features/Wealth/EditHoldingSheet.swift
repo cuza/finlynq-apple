@@ -20,7 +20,7 @@ struct EditHoldingSheet: View {
         self.onRename = onRename
         let id = positions.first?.id ?? 0
         _positionId = State(initialValue: id)
-        let start = Self.fields(id, positions: positions, rows: [])
+        let start = WealthModel.holdingFields(id, positions: positions, rows: [])
         _original = State(initialValue: start)
         _fields = State(initialValue: start)
     }
@@ -30,7 +30,7 @@ struct EditHoldingSheet: View {
             Form {
                 if positions.count > 1 {
                     Picker("Account", selection: $positionId) {
-                        ForEach(positions) { Text($0.accountName ?? "Account \($0.accountId ?? 0)").tag($0.id) }
+                        ForEach(positions) { Text($0.accountName?.readable ?? "Account \($0.accountId ?? 0)").tag($0.id) }
                     }
                 }
                 Section {
@@ -74,35 +74,19 @@ struct EditHoldingSheet: View {
             WealthView.log.error("holding rows failed: \(String(describing: error), privacy: .public)")
             return
         }
-        let saved = Self.fields(positionId, positions: positions, rows: rows)
+        let saved = WealthModel.holdingFields(positionId, positions: positions, rows: rows)
         fields = WealthModel.prefill(fields, shown: original, saved: saved)
         original = saved
     }
 
     /// Another account picked: start over from its row.
     private func reset() {
-        original = Self.fields(positionId, positions: positions, rows: rows)
+        original = WealthModel.holdingFields(positionId, positions: positions, rows: rows)
         fields = original
     }
 
-    private static func fields(
-        _ id: Int, positions: [PortfolioOverview.Position], rows: [PortfolioHolding]
-    ) -> WealthModel.HoldingFields {
-        let position = positions.first { $0.id == id }
-        let row = rows.first { $0.id == id }
-        return WealthModel.HoldingFields(
-            name: row?.name ?? position?.name ?? "", symbol: row?.symbol ?? position?.symbol ?? "",
-            currency: row?.currency ?? position?.currency ?? "",
-            isCrypto: row.map { $0.isCrypto == 1 } ?? (position?.assetType == "crypto"), note: row?.note ?? ""
-        )
-    }
-
     private func save() async {
-        var edited = fields
-        edited.name = edited.name.trimmingCharacters(in: .whitespaces)
-        edited.symbol = edited.symbol.trimmingCharacters(in: .whitespaces)
-        edited.currency = edited.currency.trimmingCharacters(in: .whitespaces).uppercased()
-        guard let update = WealthModel.holdingUpdate(id: positionId, original: original, edited: edited) else {
+        guard let update = WealthModel.holdingUpdate(id: positionId, original: original, edited: WealthModel.trimmed(fields)) else {
             dismiss()
             return
         }

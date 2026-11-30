@@ -53,10 +53,10 @@ struct InsightsView: View {
     /// Every width but the iPhone's shows net worth and the axes.
     var roomy: Bool { width != .compact }
 
+    var model: InsightsModel { InsightsModel(period: period, today: today, customStart: customStart, customEnd: customEnd) }
+
     /// The 12 month keys the overview loads, oldest first.
-    var lastYear: [String] {
-        StatementModel.months(from: Self.calendar.date(byAdding: .month, value: -11, to: today) ?? today, to: today)
-    }
+    var lastYear: [String] { model.lastYear }
 
     private var loadKey: String {
         let custom = period == .custom ? "\(APIDate.string(customStart))|\(APIDate.string(customEnd))" : ""
@@ -92,45 +92,18 @@ struct InsightsView: View {
         let wide = roomy, custom = period == .custom
         async let year = api.trends(from: (months.first ?? "") + "-01", to: end)
         async let customTrends = custom ? optionalLoad("custom trends") { try await api.trends(from: start, to: finish) } : nil
-        async let netWorth = wide ? optionalLoad("net worth history") { try await api.netWorthHistory(period: "1y") } : nil
+        let netWorthPeriod = model.netWorthRequest
+        async let netWorth = wide ? optionalLoad("net worth history") { try await api.netWorthHistory(period: netWorthPeriod) } : nil
         async let dashboard = wide ? optionalLoad("dashboard") { try await api.dashboard() } : nil
         return try await Data(year: year, custom: customTrends, netWorth: netWorth, dashboard: dashboard)
     }
 
     // MARK: Figures
 
-    /// The months the period covers, and the trends that hold them.
-    private func selection(_ data: Data) -> (months: [String], trends: Trends) {
-        let current = BudgetModel.monthKey(today)
-        switch period {
-        case .month: return ([current], data.year)
-        case .threeMonths: return (Array(lastYear.suffix(3)), data.year)
-        case .year: return (lastYear.filter { $0.hasPrefix(String(current.prefix(4))) }, data.year)
-        case .custom: return (StatementModel.months(from: customStart, to: customEnd), data.custom ?? data.year)
-        }
-    }
-
     /// The period's first and last day, `YYYY-MM-DD`, for a category's spending page.
-    var periodBounds: (start: String, end: String) {
-        switch period {
-        case .custom: return (APIDate.string(customStart), APIDate.string(customEnd))
-        default:
-            let current = BudgetModel.monthKey(today)
-            let first = switch period {
-            case .threeMonths: lastYear.suffix(3).first ?? current
-            case .year: String(current.prefix(4)) + "-01"
-            default: current
-            }
-            return (first + "-01", APIDate.string(today))
-        }
-    }
+    var periodBounds: (start: String, end: String) { model.periodBounds }
 
-    /// Where a "Where it went" row goes: its category's spending in the period, or the statement for "N more".
-    func route(_ row: Spend) -> AppRoute {
-        guard let id = row.categoryId else { return .statement }
-        let (start, end) = periodBounds
-        return .categorySpending(id, start: start, end: end)
-    }
+    func route(_ row: Spend) -> AppRoute { model.route(row) }
 
     var periodLabel: String {
         switch period {
@@ -143,43 +116,15 @@ struct InsightsView: View {
         }
     }
 
-    /// The share of this month that has passed, today included: 9/30 on November 9.
-    private var monthElapsed: Double {
-        StatementModel.monthShare(from: Self.calendar.dateInterval(of: .month, for: today)?.start ?? today, through: today)
-    }
+    func spends(_ data: Data) -> (rows: [Spend], total: Double) { model.spends(year: data.year, custom: data.custom) }
 
-    /// The four largest categories, then the rest as one grey row. Month and 3M compare with the months before.
-    func spends(_ data: Data) -> (rows: [Spend], total: Double) {
-        let (months, trends) = selection(data)
-        let earlier = lastYear.filter { $0 < (months.first ?? "") }.suffix(6)
-        let lines = trends.expenses.map { line in (line, months.reduce(0) { $0 + (line.periods[$1] ?? 0) }) }
-            .filter { $0.1 > 0.005 }
-            .sorted { $0.1 > $1.1 }
-        let total = lines.reduce(0) { $0 + $1.1 }
-        var rows = lines.prefix(4).enumerated().map { index, item in
-            let previous = earlier.compactMap { item.0.periods[$0] }
-            let change: Double? = switch period {
-            // The running month is compared with the same share of a usual month, not a whole one.
-            case .month: StatementModel.usual(item.1, periods: item.0.periods, month: months[0], share: monthElapsed)?.change
-            case .threeMonths: StatementModel.versusUsual(current: item.1 / Double(max(months.count, 1)), previous: previous)
-            default: nil
-            }
-            return Spend(id: item.0.id, categoryId: item.0.categoryId, name: item.0.name, amount: item.1, change: change,
-                         color: Theme.categoryPalette[index])
-        }
-        if lines.count > 4 {
-            let rest = lines.dropFirst(4)
-            rows.append(Spend(id: "more", name: "\(rest.count) more", amount: rest.reduce(0) { $0 + $1.1 }, change: nil,
-                              color: Theme.categoryPalette[4]))
-        }
-        return (rows, total)
-    }
+    func savedThisYear(_ data: Data) -> Double? { model.savedThisYear(data.year) }
 
-    /// Share of income kept this calendar year.
-    func savedThisYear(_ data: Data) -> Double? {
-        let year = String(BudgetModel.monthKey(today).prefix(4))
-        let months = data.year.timeseries.filter { $0.period.hasPrefix(year) }
-        return StatementModel.savingsRate(income: months.reduce(0) { $0 + $1.income }, expenses: months.reduce(0) { $0 + $1.expenses })
+    /// Net worth over the picked period, for every layout's overview card.
+    func netWorthOverview(_ data: Data, stacked: Bool = false) -> NetWorthOverview {
+        let trimmed = data.netWorth.map { model.netWorth($0.series) }
+        return NetWorthOverview(series: trimmed?.points, span: trimmed?.since ?? periodLabel, dashboard: data.dashboard,
+                                currency: currency, stacked: stacked)
     }
 
     // MARK: Layout
@@ -232,7 +177,7 @@ struct InsightsView: View {
                     InsightsIncomeCard(insights: self, data: data, months: lastYear, axis: true).frame(maxWidth: .infinity)
                 }
                 HStack(alignment: .top, spacing: 16) {
-                    NetWorthOverview(history: data.netWorth, dashboard: data.dashboard, currency: currency)
+                    netWorthOverview(data)
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Reports").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary).padding(.leading, 4)
                         ForEach(InsightsReport.besideNetWorth) { report in
@@ -262,7 +207,7 @@ struct InsightsView: View {
                     }
                 }
                 InsightsIncomeCard(insights: self, data: data, months: lastYear, axis: true)
-                NetWorthOverview(history: data.netWorth, dashboard: data.dashboard, currency: currency, stacked: true)
+                netWorthOverview(data, stacked: true)
             }
             .padding(.horizontal, 20).padding(.vertical, 8)
         }
@@ -317,8 +262,7 @@ struct InsightsIncomeCard: View {
                     }
                 }
                 if axis && totals {
-                    let incomeTotal = months.reduce(0) { $0 + (byMonth[$1]?.income ?? 0) }
-                    let spendingTotal = months.reduce(0) { $0 + (byMonth[$1]?.expenses ?? 0) }
+                    let (incomeTotal, spendingTotal) = InsightsModel.totals(data.year, months: months)
                     // The rate covers the same 12 months as the header and the two totals beside it.
                     let savedChip = StatementModel.savingsRate(income: incomeTotal, expenses: spendingTotal).map {
                         Chip(text: "Saved \($0.formatted(.percent.precision(.fractionLength(0))))",

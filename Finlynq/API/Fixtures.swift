@@ -1,40 +1,137 @@
 import Foundation
+import Observation
 
-/// Canned API responses for UI tests and offline runs. Set `FINLYNQ_FIXTURES=1` in the environment
-/// and `APIClient.send` answers from the `Fixtures` folder in the app bundle instead of the network.
+/// Canned API responses for UI tests and offline runs. Set `FINLYNQ_FIXTURES` in the environment and `APIClient.send`
+/// answers from the `Fixtures` folder in the app bundle instead of the network:
+/// - `1`: the base set, the top-level files, with `Fixtures/overlays` on top.
+/// - `heavy`: `Fixtures/heavy` on top of those, a large account (22 accounts, 2,400 transactions, 35 bills).
+/// - `empty`: `Fixtures/empty` on top of those, a signed-in user with nothing recorded yet.
+///
 /// A path maps to a file name without the query: `/api/dashboard` is `dashboard.json`,
 /// `/api/budgets/month` is `budgets-month.json`, `/api/auth/session` is `session.json`.
-/// The top-level files are demo responses saved by `scripts/check-api.sh --save`. A file of the same name in
+/// The top-level files are responses saved from the public demo account. A file of the same name in
 /// `Fixtures/overlays` is hand-made data that replaces the saved one, for screens the demo leaves empty;
-/// `--save` never writes there.
+/// saving the demo responses again never writes there. The heavy and empty sets are generated.
 nonisolated enum Fixtures {
-    static var isEnabled: Bool { ProcessInfo.processInfo.environment["FINLYNQ_FIXTURES"] == "1" }
+    static let sets = ["1", "heavy", "empty"]
 
-    /// "Today" for date logic such as the bills week: `FINLYNQ_TODAY` (YYYY-MM-DD) in fixture mode, 2026-11-09
-    /// when it is unset, so screenshots don't change with the calendar. The wall clock otherwise.
+    /// The fixture set `FINLYNQ_FIXTURES` names, or nil outside fixture mode.
+    static var launchSet: String? { ProcessInfo.processInfo.environment["FINLYNQ_FIXTURES"].flatMap { sets.contains($0) ? $0 : nil } }
+    static var isEnabled: Bool { launchSet != nil }
+
+    /// "Today" for date logic such as the bills week: `FINLYNQ_TODAY` (YYYY-MM-DD) in fixture mode and in unit tests,
+    /// 2026-11-09 when it is unset, so screenshots and tests on fixture data don't change with the calendar. The wall
+    /// clock otherwise.
     static var today: Date {
-        guard isEnabled else { return Date() }
-        return APIDate.parse(ProcessInfo.processInfo.environment["FINLYNQ_TODAY"] ?? "2026-11-09") ?? Date()
+        let env = ProcessInfo.processInfo.environment
+        guard isEnabled || env["XCTestConfigurationFilePath"] != nil else { return Date() }
+        return APIDate.parse(env["FINLYNQ_TODAY"] ?? "2026-11-09") ?? Date()
     }
 
-    static func data(for path: String) -> Data? {
+    /// The file for `path` in `set`: the set's own folder first, then the overlays, then the saved base files.
+    static func data(for path: String, set: String? = Fixtures.launchSet) -> Data? {
         var name = path.hasPrefix("/api/") ? String(path.dropFirst(5)) : path
         if name.hasPrefix("auth/") { name.removeFirst(5) }
         name = name.replacingOccurrences(of: "/", with: "-")
-        let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "Fixtures/overlays")
-            ?? Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")
+        let folders = (set == "heavy" || set == "empty" ? ["Fixtures/\(set ?? "")"] : []) + ["Fixtures/overlays", "Fixtures"]
+        let url = folders.lazy.compactMap { Bundle.main.url(forResource: name, withExtension: "json", subdirectory: $0) }.first
+            // Account logos are images: `/api/accounts/4100/logo` is `overlays/accounts-4100-logo.png`.
+            ?? Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Fixtures/overlays")
         return url.flatMap { try? Data(contentsOf: $0) }
     }
 
-    /// GET returns the fixture or a 404. Writes succeed with an empty object so save flows can run, except deleting a
-    /// category: the fixture transactions use every category, so the server refuses it as it would.
-    static func respond(method: String, path: String) throws -> Data {
+    /// GET returns the fixture or a 404, with transactions and splits filtered by the query as the server does.
+    /// Writes succeed with an empty object so save flows can run, except deleting a category: the fixture transactions
+    /// use every category, so the server refuses it as it would.
+    static func respond(method: String, path: String, query: [String: String] = [:], set: String? = Fixtures.launchSet) throws -> Data {
         if method == "DELETE", path == "/api/categories" { throw APIError.server(status: 409, message: categoryInUse) }
         if method != "GET" { return Data("{}".utf8) }
-        guard let data = data(for: path) else { throw APIError.server(status: 404, message: "No fixture for \(path)") }
-        return data
+        guard let data = data(for: path, set: set) else { throw APIError.server(status: 404, message: "No fixture for \(path)") }
+        switch path {
+        case "/api/transactions": return try transactions(data, query: query)
+        case "/api/transactions/splits": return try splits(data, query: query)
+        default: return data
+        }
     }
 
     static let categoryInUse = "This category is still used by 23 transactions and 1 budget, so it cannot be deleted. "
         + "Move those records to a different category first."
+
+    // MARK: Query filters
+
+    private static func text(_ row: [String: Any], _ key: String) -> String { row[key] as? String ?? "" }
+    private static func number(_ row: [String: Any], _ key: String) -> String { (row[key] as? NSNumber)?.stringValue ?? "" }
+
+    /// `GET /api/transactions` over the set's rows: the id, account, category, holding, date range, search and tag
+    /// filters, then `offset` and `limit` (default 100). Without a filter the file's `total` stands, since the base
+    /// file is one page of a longer list.
+    static func transactions(_ data: Data, query: [String: String]) throws -> Data {
+        guard let page = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var rows = page["data"] as? [[String: Any]] else { return data }
+        for (key, value) in query {
+            switch key {
+            case "id", "accountId", "categoryId", "portfolioHoldingId": rows = rows.filter { number($0, key) == value }
+            case "startDate": rows = rows.filter { text($0, "date") >= value }
+            case "endDate": rows = rows.filter { text($0, "date") <= value }
+            case "search":
+                rows = rows.filter { row in ["payee", "note", "tags"].contains { text(row, $0).localizedCaseInsensitiveContains(value) } }
+            case "tag":
+                rows = rows.filter { text($0, "tags").split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == value } }
+            default: break
+            }
+        }
+        let filtered = query.keys.contains { $0 != "limit" && $0 != "offset" }
+        // The server sends `total` as a string when no text filter is active (a Postgres count).
+        let saved = (page["total"] as? NSNumber)?.intValue ?? Int(page["total"] as? String ?? "") ?? 0
+        let total = filtered ? rows.count : max(rows.count, saved)
+        let offset = min(max(Int(query["offset"] ?? "") ?? 0, 0), rows.count)
+        let limit = max(Int(query["limit"] ?? "") ?? 100, 0)
+        let slice = Array(rows[offset..<min(offset + limit, rows.count)])
+        return try JSONSerialization.data(withJSONObject: ["data": slice, "total": total])
+    }
+
+    /// `GET /api/transactions/splits?transactionId=`: the parts of that one transaction.
+    static func splits(_ data: Data, query: [String: String]) throws -> Data {
+        guard let id = query["transactionId"],
+              let parts = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return data }
+        return try JSONSerialization.data(withJSONObject: parts.filter { number($0, "transactionId") == id })
+    }
+}
+
+/// A write that fixture mode answered: what a save sent.
+nonisolated struct FixtureWrite: Equatable {
+    let method: String
+    let path: String
+    let query: [String: String]
+    let body: String
+
+    /// `POST /api/goals {"name":"Trip"}`, with the query sorted after the path.
+    var line: String {
+        let items = query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        return [method, items.isEmpty ? path : "\(path)?\(items)", body].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// Answers an `APIClient` from one fixture set and keeps the writes it was sent, in order. In DEBUG each write is also
+/// logged to stderr as `FINLYNQ_WRITE <method> <path> <body>`, and the app shows the last one in a hidden text
+/// element (`fixtureLastWrite`) so UI tests can check what a save sent.
+@Observable
+final class FixtureServer {
+    let set: String
+    private(set) var writes: [FixtureWrite] = []
+
+    init(set: String) { self.set = set }
+
+    func respond(method: String, path: String, query: [String: String?], body: Data?) throws -> Data {
+        let query = query.compactMapValues { $0 }
+        #if DEBUG
+        if method != "GET" {
+            let text = body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let write = FixtureWrite(method: method, path: path, query: query, body: text)
+            writes.append(write)
+            FileHandle.standardError.write(Data("FINLYNQ_WRITE \(write.line)\n".utf8))
+        }
+        #endif
+        return try Fixtures.respond(method: method, path: path, query: query, set: set)
+    }
 }

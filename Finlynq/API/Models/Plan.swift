@@ -82,7 +82,15 @@ nonisolated struct Goal: Decodable, Identifiable, Hashable {
     let displayCurrency: String?
     let targetAmountDisplay: Double?
     let currentAmountDisplay: Double?
+    /// "balance" or "growth". A growth goal's `currentAmount` is what the linked accounts gained since `startDate`
+    /// (`YYYY-MM-DD`), and can be negative; `startAmount` is their balance then, `balanceNow` today. Missing on older
+    /// servers.
+    let progressMode: String?
+    let startDate: String?
+    let startAmount: Double?
+    let balanceNow: Double?
     var displayName: String { name ?? "Goal \(id)" }
+    var isGrowth: Bool { progressMode == "growth" }
 }
 
 /// `POST /api/goals`. The server picks the currency from the first linked account, else the display currency.
@@ -94,6 +102,10 @@ nonisolated struct GoalInput: Encodable, Equatable {
     var deadline: String?
     var accountIds: [Int]?
     var note: String?
+    /// "balance" or "growth". A growth goal needs `startDate` (`YYYY-MM-DD`, not in the future) and a linked account,
+    /// or the server answers 400 with a message to show.
+    var progressMode: String?
+    var startDate: String?
 }
 
 /// `PUT /api/goals`: only the fields that are set change. `deadline: ""` clears the date; `accountIds` replaces the links.
@@ -107,6 +119,8 @@ nonisolated struct GoalUpdate: Encodable, Equatable {
     /// "active" or "completed".
     var status: String?
     var note: String?
+    var progressMode: String?
+    var startDate: String?
 }
 
 nonisolated struct Loan: Decodable, Identifiable, Hashable {

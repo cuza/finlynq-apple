@@ -70,72 +70,19 @@ struct MacCalendar: View {
                 HStack(spacing: 0) {
                     ForEach(Array(week.enumerated()), id: \.offset) { index, day in
                         if index > 0 { Divider() }
-                        if let day { cell(day, selected: day.date == current) } else { Theme.fill.opacity(0.4) }
+                        if let day {
+                            MacCalendarCell(day: day, selected: day.date == current, currency: session.currency) { pick(day.date) }
+                        } else {
+                            Theme.fill.opacity(0.4)
+                        }
                     }
                 }
-                .frame(height: 92)
+                .frame(height: MacCalendarCell.height)
             }
         }
         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.cardBorder))
-    }
-
-    private func cell(_ day: CalendarDay, selected: Bool) -> some View {
-        Button { pick(day.date) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                number(day)
-                Spacer(minLength: 0)
-                ForEach(day.bills) { bill in billChip(bill) }
-                HStack {
-                    Spacer()
-                    if day.income > 0 {
-                        Text("+" + day.income.money(session.currency, cents: false)).foregroundStyle(Theme.positive)
-                    }
-                    if day.spent > 0 { Text(day.spent.money(session.currency, cents: false)).foregroundStyle(Theme.text) }
-                }
-                .font(.system(size: 12, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(selected ? Theme.accentTint : .clear)
-            .overlay { if selected { Rectangle().strokeBorder(Theme.accent, lineWidth: 2) } }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel(day))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private func number(_ day: CalendarDay) -> some View {
-        let text = Text("\(day.number)").font(.system(size: 13, weight: .semibold))
-        if day.isToday {
-            text.foregroundStyle(.white).frame(width: 22, height: 22).background(Theme.negative, in: Circle()).padding(.top, -3)
-        } else {
-            text.foregroundStyle(day.isFuture ? Theme.secondary : Theme.text)
-        }
-    }
-
-    /// A bill still due: its name and amount in a dashed orange chip.
-    private func billChip(_ bill: Bill) -> some View {
-        HStack(spacing: 4) {
-            Text(bill.name).lineLimit(1)
-            Spacer(minLength: 2)
-            Text(bill.amount.money(session.currency, cents: false)).fontWeight(.semibold).monospacedDigit().fixedSize()
-        }
-        .font(.system(size: 11)).foregroundStyle(Theme.warning)
-        .padding(.horizontal, 5).frame(height: 18)
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.spendBar, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-    }
-
-    private func accessibilityLabel(_ day: CalendarDay) -> String {
-        var parts = [day.date.formatted(.dateTime.month(.wide).day())]
-        if day.spent > 0 { parts.append("spent " + MoneyText.format(day.spent, currency: session.currency)) }
-        if day.income > 0 { parts.append("income " + MoneyText.format(day.income, currency: session.currency)) }
-        for bill in day.bills { parts.append("bill due: \(bill.name) " + MoneyText.format(bill.amount, currency: session.currency)) }
-        if day.isToday { parts.append("today") }
-        return parts.joined(separator: ", ")
     }
 
     // MARK: Day and bills
@@ -159,7 +106,7 @@ struct MacCalendar: View {
                 Table(items, selection: daySelection) {
                     TableColumn("Payee") { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
                     TableColumn("Category") { row in CategoryPill(transaction: row) }
-                    TableColumn("Account") { row in Text(row.account).foregroundStyle(.secondary).lineLimit(1) }
+                    TableColumn("Account") { row in AccountCell(transaction: row) }
                     TableColumn("Amount") { row in
                         Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.semibold).monospacedDigit()
                             .foregroundStyle(row.amount > 0 && !row.isTransfer ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
@@ -238,6 +185,82 @@ struct MacCalendar: View {
         let currency = session.currency
         return "Spent \(spent.money(currency, cents: false)) \u{00B7} Income \(income.money(currency, cents: false)) \u{00B7} "
             + "Bills still due \(due.money(currency, cents: false)) \u{00B7} in \(currency)"
+    }
+}
+
+/// One day of the Mac calendar grid: the day number, the bills still due, and the day's income and spending. A cell is
+/// 92pt tall, so bills past what fits show as a count.
+struct MacCalendarCell: View {
+    static let height: CGFloat = 92
+
+    let day: CalendarDay
+    let selected: Bool
+    let currency: String
+    let pick: () -> Void
+
+    private var hasMoney: Bool { day.income > 0 || day.spent > 0 }
+
+    var body: some View {
+        // Two chips fit above an empty money line, one above a line with figures.
+        let chips = CalendarModel.chips(day.bills, room: hasMoney ? 1 : 2)
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 4) {
+                number
+                Spacer(minLength: 0)
+                ForEach(chips.shown) { bill in billChip(bill) }
+                if chips.more > 0 {
+                    Text(chips.shown.isEmpty ? "\(chips.more) bills due" : "+\(chips.more) more")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.warning).lineLimit(1)
+                }
+                HStack {
+                    Spacer()
+                    if day.income > 0 {
+                        Text("+" + day.income.money(currency, cents: false)).foregroundStyle(Theme.positive)
+                    }
+                    if day.spent > 0 { Text(day.spent.money(currency, cents: false)).foregroundStyle(Theme.text) }
+                }
+                .font(.system(size: 12, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(selected ? Theme.accentTint : .clear)
+            .overlay { if selected { Rectangle().strokeBorder(Theme.accent, lineWidth: 2) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var number: some View {
+        let text = Text("\(day.number)").font(.system(size: 13, weight: .semibold))
+        if day.isToday {
+            text.foregroundStyle(.white).frame(width: 22, height: 22).background(Theme.negative, in: Circle()).padding(.top, -3)
+        } else {
+            text.foregroundStyle(day.isFuture ? Theme.secondary : Theme.text)
+        }
+    }
+
+    /// A bill still due: its name and amount in a dashed orange chip.
+    private func billChip(_ bill: Bill) -> some View {
+        HStack(spacing: 4) {
+            Text(bill.name).lineLimit(1)
+            Spacer(minLength: 2)
+            Text(bill.amount.money(currency, cents: false)).fontWeight(.semibold).monospacedDigit().fixedSize()
+        }
+        .font(.system(size: 11)).foregroundStyle(Theme.warning)
+        .padding(.horizontal, 5).frame(height: 18)
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.spendBar, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [day.date.formatted(.dateTime.month(.wide).day())]
+        if day.spent > 0 { parts.append("spent " + MoneyText.format(day.spent, currency: currency)) }
+        if day.income > 0 { parts.append("income " + MoneyText.format(day.income, currency: currency)) }
+        for bill in day.bills { parts.append("bill due: \(bill.name) " + MoneyText.format(bill.amount, currency: currency)) }
+        if day.isToday { parts.append("today") }
+        return parts.joined(separator: ", ")
     }
 }
 #endif

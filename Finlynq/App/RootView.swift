@@ -78,7 +78,10 @@ struct RootView: View {
             place.showsSettings = route.sheet == .settings
             _place = State(initialValue: place)
             let activity = ActivityStore()
-            activity.showsCalendar = route.name == "calendar"
+            activity.showsCalendar = route.name == "calendar" || route.calendarDay != nil
+            if let day = route.calendarDay {
+                activity.month = Calendar(identifier: .gregorian).dateInterval(of: .month, for: day)?.start ?? activity.month
+            }
             _activity = State(initialValue: activity)
         }
         #endif
@@ -108,6 +111,11 @@ struct RootView: View {
             #endif
             #if DEBUG
             .debugSheet()
+            .overlay(alignment: .topLeading) { FixtureLastWrite() }
+            .debugCalendarDay(activity)
+            .onReceive(NotificationCenter.default.publisher(for: DebugRoute.pick)) {
+                place.debugPick($0.object, tab: tab, tabs: showsTabs ?? (sizeClass == .compact))
+            }
             #endif
             // After the sheets above, so their content inherits these too. `shellSizeClass` is the window's size
             // class: a sheet reports its own (compact for an iPad form sheet), so AddSheet seeds its layout from this.
@@ -236,7 +244,8 @@ struct RootView: View {
                     case .route(.goals): GoalsView()
                     case .route(.insights): InsightsView()
                     case .route(let route): PlaceholderView(title: route.title)
-                    case .account(let id): AccountDetailView(id: id)
+                    // One view per account, so picking another account loads it instead of keeping the last one's data.
+                    case .account(let id): AccountDetailView(id: id).id(id)
                     case .settings: SettingsView()
                     }
                 }
@@ -374,6 +383,10 @@ private struct ShellToolbar<Add: View>: ViewModifier {
 /// Maps a route to its screen. Routes whose screens are not built yet show a placeholder.
 struct RouteDestination: View {
     let route: AppRoute
+    /// The rows `.attention` lists, nil until Home has loaded, and the load to run when they are nil (Home doesn't
+    /// load while a pushed page covers it). Home passes both, as it is the only page that links there.
+    var attention: [AttentionItem]?
+    var loadAttention: () async -> Void = {}
 
     /// A pushed page doesn't inherit the column's `layoutWidth` (screens register their destinations), so each page
     /// measures its own width.
@@ -392,6 +405,8 @@ struct RouteDestination: View {
     @ViewBuilder private var destination: some View {
         switch route {
         case .activity: ActivityView()
+        case .uncategorized: ActivityView(uncategorizedOnly: true)
+        case .attention: NeedsAttentionPage(items: attention, load: loadAttention)
         case .transaction(let id): TransactionByID(id: id)
         case .calendar: CalendarView()
         case .review: ReviewView()
@@ -413,6 +428,7 @@ struct RouteDestination: View {
         case .tax: TaxView()
         case .applePay: ApplePaySetupView()
         case .categories: CategoriesListView()
+        case .payeesTags: PayeesTagsView()
         default: PlaceholderView(title: route.title)
         }
     }
@@ -428,30 +444,6 @@ struct PlaceholderView: View {
             .navigationTitle(title)
     }
 }
-
-#if os(macOS)
-/// Account list with balances, shown in the Mac sidebar.
-private struct SidebarAccounts: View {
-    @Environment(Session.self) private var session
-    @State private var balances: [Dashboard.Balance] = []
-
-    var body: some View {
-        Section("Accounts") {
-            ForEach(balances.filter { !$0.archived }) { balance in
-                HStack {
-                    Text(balance.name).lineLimit(1)
-                    Spacer()
-                    MoneyText(amount: balance.balance, currency: balance.currency, cents: false).foregroundStyle(Theme.secondary)
-                }
-                .tag(RootView.SidebarItem.account(balance.id))
-            }
-        }
-        .task {
-            if let dashboard: Dashboard = try? await session.api.get("/api/dashboard") { balances = dashboard.balances }
-        }
-    }
-}
-#endif
 
 extension EnvironmentValues {
     /// The window's size class, for sheets: a sheet reports its own, which is compact for an iPad form sheet.

@@ -45,6 +45,13 @@ nonisolated enum CalendarModel {
         days.filter { ($0.isFuture || $0.isToday) && $0.date > day }.flatMap { entry in entry.bills.map { (entry.date, $0) } }
     }
 
+    /// The bill chips a Mac calendar cell has room for: every bill when they fit, else one fewer and a count of the rest.
+    static func chips(_ bills: [Bill], room: Int) -> (shown: [Bill], more: Int) {
+        guard bills.count > room else { return (bills, 0) }
+        let shown = max(room - 1, 0)
+        return (Array(bills.prefix(shown)), bills.count - shown)
+    }
+
     /// Empty cells before the 1st so the grid starts on Sunday.
     static func leadingBlanks(month: Date) -> Int {
         guard let start = calendar.dateInterval(of: .month, for: month)?.start else { return 0 }

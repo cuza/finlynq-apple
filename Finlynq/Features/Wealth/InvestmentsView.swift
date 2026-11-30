@@ -305,7 +305,7 @@ struct InvestmentsView: View {
         ScrollView {
             VStack(spacing: 16) {
                 #if os(macOS)
-                InvestmentKPIs(overview: overview, performance: data.performance, accountNames: data.accountNames)
+                InvestmentKPIs(overview: overview, performance: data.performance, accountNames: data.accountNames, period: period)
                 Card(padding: 20) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -368,10 +368,9 @@ extension InvestmentsView {
             let performance = try await session.api.portfolioPerformance(period: period)
             let today = data?.today ?? Fixtures.today
             data?.performance = performance
-            // The series is in the server's currency; scale it so its last point is today's display-currency value.
-            let scale = WealthModel.displayScale(performance.series.last?.marketValue, display: data?.overview?.summary.totalValueDisplay)
-            data?.points = WealthModel.trim(performance.series, period: period, today: today) { $0.day }
-                .map { ValuePoint(day: $0.day, value: $0.marketValue * scale, cost: $0.costBasis.map { $0 * scale }) }
+            data?.points = WealthModel.performancePoints(
+                performance, display: data?.overview?.summary.totalValueDisplay, period: period, today: today
+            )
             data?.performanceFailed = false
         } catch is CancellationError {
         } catch {

@@ -42,7 +42,26 @@ nonisolated enum StatementModel {
         }
     }
 
+    enum Range: Hashable { case thisYear, lastYear, custom }
+
     private static let calendar = Calendar(identifier: .gregorian)
+
+    /// The range's first and last day. "This year" ends today.
+    static func bounds(_ range: Range, today: Date, custom: (start: Date, end: Date)) -> (start: Date, end: Date) {
+        let year = calendar.component(.year, from: today)
+        func day(_ year: Int, _ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? today
+        }
+        switch range {
+        case .thisYear: return (day(year, 1, 1), today)
+        case .lastYear: return (day(year - 1, 1, 1), day(year - 1, 12, 31))
+        case .custom: return custom
+        }
+    }
+
+    static func exportName(_ bounds: (start: Date, end: Date)) -> String {
+        "Finlynq income statement \(APIDate.string(bounds.start)) to \(APIDate.string(bounds.end)).csv"
+    }
 
     /// True when `month` is today's month, which is still running.
     static func isPartial(month: Date, today: Date) -> Bool {

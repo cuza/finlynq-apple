@@ -4,7 +4,8 @@ import SwiftUI
 /// MacBills.dc.html: what is due in the next 7 days leads, beside the next 30 days and the cost per month and year.
 /// Under them, the bills due in the next 30 days in a sortable table, each in its own currency and the display
 /// currency, and the recurring payments found in the ledger with a Track button. Right-click or double-click a bill
-/// to edit or delete it.
+/// to edit or delete it. Hovering or right-clicking a found payee offers Not a Subscription, and the payees marked so
+/// are listed under the table with Suggest Again.
 struct MacBills: View {
     let page: BillsView
     let data: BillsView.Data
@@ -15,9 +16,11 @@ struct MacBills: View {
     @State private var foundOrder = [KeyPathComparator(\RecurringSuggestion.count, order: .reverse)]
     @State private var pendingDelete: Subscription?
     @State private var deleteError: String?
+    @State private var foundSelection: String?
+    @State private var showNotSubs = false
+    @State private var confirmNoneAreSubs = false
 
     private var currency: String { page.currency }
-    private static let calendar = Calendar(identifier: .gregorian)
 
     var body: some View {
         VStack(spacing: 14) {
@@ -53,22 +56,20 @@ struct MacBills: View {
 
     /// Every bill and unpaid loan payment due in the next 30 days, soonest first.
     private var bills: [Bill] {
-        let today = page.today
-        guard let end = Self.calendar.date(byAdding: .day, value: 30, to: today) else { return [] }
-        return BudgetModel.bills(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, from: today, through: end)
+        BillsModel.upcoming(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, today: page.today)
     }
 
     // MARK: Totals
 
     /// Loans with a payment planned this month. The Upcoming table lists their payments, so the totals count them.
-    private var loans: [BudgetMonth.Debt] { (data.budget?.debt ?? []).filter { $0.planned > 0 } }
+    private var loans: [BudgetMonth.Debt] { BillsModel.plannedLoans(data.budget) }
 
     /// Active bills and loans with a planned payment.
     private var trackedCount: Int { page.active(data).count + loans.count }
 
     private var totals: some View {
         let week = HomeModel.billsThisWeek(data.subscriptions, budget: data.budget, loanPayers: data.loanPayers, today: page.today)
-        let monthly = page.perMonth(data) + loans.reduce(0) { $0 + $1.planned }
+        let monthly = BillsModel.perMonthWithLoans(data.subscriptions, budget: data.budget)
         let count = trackedCount
         let later = bills.count - week.count
         let month = page.today.formatted(.dateTime.month(.wide))
@@ -119,7 +120,10 @@ struct MacBills: View {
                 .width(min: 80, ideal: 100).alignment(.numeric)
             }
             .macCardTable()
-            .frame(height: 32 + CGFloat(max(rows.count, 1)) * 36)
+            // Grows to show every bill while the window has room, then scrolls inside, so a long list can't make the
+            // page taller than the window (which shifts the whole window's content up). It takes room before Found.
+            .frame(minHeight: 32 + CGFloat(min(max(rows.count, 1), 4)) * 36, maxHeight: 32 + CGFloat(max(rows.count, 1)) * 36)
+            .layoutPriority(1)
             .contextMenu(forSelectionType: String.self) { ids in
                 if let bill = editable(ids) {
                     Button("Edit Bill\u{2026}") { present(.editBill(bill)) }
@@ -144,26 +148,66 @@ struct MacBills: View {
 
     @ViewBuilder
     private var found: some View {
-        let rows = page.untracked(data).sorted(using: foundOrder)
-        if data.suggestions == nil || !rows.isEmpty {
-            MacTableCard(title: "Found in your transactions", detail: "Recurring payments you don't track yet") {
+        let rows = NotSubscription.rows(page.untracked(data), dismissed: data.dismissals ?? [], marked: page.store.marked)
+        let items = NotSubscription.items(dismissed: data.dismissals ?? [], marked: page.store.marked)
+        if data.suggestions == nil || !rows.isEmpty || !items.isEmpty {
+            MacTableCard(title: "Found in your transactions",
+                         detail: "Recurring payments you don't track yet \u{00B7} hover a row or right-click it for Not a Subscription") {
                 if data.suggestions == nil {
                     InlineError(message: "Couldn't load recurring payments") { page.attempt += 1 }.padding(16)
                 } else {
-                    foundTable(rows)
+                    foundTable(rows.map(\.suggestion).sorted(using: foundOrder), marked: Set(rows.filter(\.marked).map(\.id)))
+                    notSubscriptions(items, unmarked: rows.filter { !$0.marked }.map(\.suggestion.payee))
                 }
             }
         }
     }
 
-    private func foundTable(_ rows: [RecurringSuggestion]) -> some View {
-        Table(rows, sortOrder: $foundOrder) {
+    /// "Not subscriptions (2)" with Suggest Again on each, and "None of These Are Subscriptions…" for every row left.
+    private func notSubscriptions(_ items: [NotSubscription.Item], unmarked: [String]) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Button { showNotSubs.toggle() } label: {
+                    Label("Not subscriptions (\(items.count))", systemImage: showNotSubs ? "chevron.down" : "chevron.right")
+                        .fontWeight(.semibold)
+                }
+                .buttonStyle(.plain).disabled(items.isEmpty)
+                Spacer()
+                if !unmarked.isEmpty {
+                    Button("None of These Are Subscriptions\u{2026}") { confirmNoneAreSubs = true }.buttonStyle(.link)
+                }
+            }
+            .padding(.horizontal, 16).frame(height: 34)
+            if showNotSubs {
+                ForEach(items) { item in
+                    Divider()
+                    HStack {
+                        Text(item.payee ?? "Locked payee").foregroundStyle(Theme.secondary)
+                        Spacer()
+                        Button("Suggest Again") { Task { _ = await page.restore(item) } }.controlSize(.small)
+                    }
+                    .padding(.leading, 34).padding(.trailing, 16).frame(height: 28)
+                }
+            }
+        }
+        .confirmationDialog("Mark \(unmarked.count) payees as not subscriptions?", isPresented: $confirmNoneAreSubs,
+                            titleVisibility: .visible) {
+            Button("Mark All") { Task { await page.dismiss(unmarked) } }
+        } message: {
+            Text("They won't be suggested again. Suggest any of them again from Not subscriptions.")
+        }
+    }
+
+    private func foundTable(_ rows: [RecurringSuggestion], marked: Set<String>) -> some View {
+        Table(rows, selection: $foundSelection, sortOrder: $foundOrder) {
             TableColumn("Payee", value: \.payee) { suggestion in
                 let category = session.categories.first { $0.id == suggestion.categoryId }?.displayName
                 let icon = Icons.bill(name: suggestion.payee, category: category, isLoan: false)
                 HStack(spacing: 8) {
                     IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 22)
                     Text(suggestion.payee).fontWeight(.semibold).lineLimit(1)
+                        .foregroundStyle(marked.contains(suggestion.id) ? Theme.secondary : Theme.text)
                 }
             }
             TableColumn("Repeats") { suggestion in Text(AddBillSheet.frequencyLabel(suggestion.frequency)) }
@@ -177,18 +221,55 @@ struct MacBills: View {
             }
             .width(min: 70, ideal: 100).alignment(.numeric)
             TableColumn("") { suggestion in
-                let busy = page.tracking.contains(suggestion.id)
-                Button { Task { await page.track(suggestion) } } label: {
-                    if busy { ProgressView().controlSize(.small) } else { Text("Track") }
+                if marked.contains(suggestion.id) {
+                    Button("Undo") { Task { await page.undoDismiss(suggestion.payee) } }
+                        .accessibilityLabel("Undo, suggest \(suggestion.payee) again")
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    FoundActions(page: page, suggestion: suggestion, selected: foundSelection == suggestion.id)
                 }
-                .buttonStyle(.bordered)
-                .disabled(busy)
-                .accessibilityLabel("Track \(suggestion.payee)")
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .width(70)
+            .width(240)
         }
         .macCardTable()
+        .frame(minHeight: 140)
+        .contextMenu(forSelectionType: String.self) { ids in
+            if let suggestion = rows.first(where: { ids.contains($0.id) }) {
+                if marked.contains(suggestion.id) {
+                    Button("Undo Not a Subscription") { Task { await page.undoDismiss(suggestion.payee) } }
+                } else {
+                    Button("Track") { Task { await page.track(suggestion) } }
+                    Button("Not a Subscription") { Task { await page.dismiss([suggestion.payee]) } }
+                }
+            }
+        }
+    }
+}
+
+/// Track, with Not a Subscription beside it while the pointer is over the cell or the row is selected.
+private struct FoundActions: View {
+    let page: BillsView
+    let suggestion: RecurringSuggestion
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let busy = page.store.tracking.contains(suggestion.id)
+        HStack(spacing: 6) {
+            if hovering || selected {
+                Button("Not a Subscription") { Task { await page.dismiss([suggestion.payee]) } }
+                    .accessibilityLabel("Not a subscription: \(suggestion.payee)")
+            }
+            Button { Task { await page.track(suggestion) } } label: {
+                if busy { ProgressView().controlSize(.small) } else { Text("Track") }
+            }
+            .disabled(busy)
+            .accessibilityLabel("Track \(suggestion.payee)")
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 

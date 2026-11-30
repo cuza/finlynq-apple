@@ -23,7 +23,7 @@ struct HoldingDetailView: View {
             }
         }
         .background(Theme.page)
-        .pushedPageTitle(shown?.symbol ?? symbol)
+        .pushedPageTitle(shown?.title ?? symbol)
         .task(id: session.revision) { await load() }
     }
 
@@ -69,13 +69,10 @@ struct HoldingPane: View {
     }
 
     /// Figures in the holding's own currency when every account holds it in one, else the display currency.
-    private var native: Bool { holding.nativeCurrency != nil && holding.currentPriceNative != nil }
-    private var currency: String { native ? holding.nativeCurrency ?? overview.displayCurrency : overview.displayCurrency }
-    private var price: Double? { native ? holding.currentPriceNative : holding.currentPriceDisplay }
-    private var dayChange: Double? {
-        let total = native ? holding.dayChangeNative : holding.dayChangeDisplay
-        return holding.totalQty > 0 ? total.map { $0 / holding.totalQty } : nil
-    }
+    private var figures: WealthModel.HoldingFigures { WealthModel.figures(holding, display: overview.displayCurrency) }
+    private var currency: String { figures.currency }
+    private var price: Double? { figures.price }
+    private var dayChange: Double? { figures.dayChange }
 
     var body: some View {
         content
@@ -134,8 +131,7 @@ struct HoldingPane: View {
     }
 
     private var subtitleLine: String {
-        [holding.description ?? (holding.name == holding.symbol ? nil : holding.name),
-            currency].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        [holding.longName, currency].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     private var changeText: String? {
@@ -148,8 +144,8 @@ struct HoldingPane: View {
     /// The position's value and its chart. The API has value history per holding but no price history, so the card
     /// shows value, with the price per share under it.
     private var valueCard: some View {
-        let value = native ? holding.marketValueNative ?? holding.marketValueDisplay : holding.marketValueDisplay
-        let change = native ? holding.dayChangeNative : holding.dayChangeDisplay
+        let value = figures.value
+        let change = figures.positionChange
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Value").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
@@ -166,7 +162,7 @@ struct HoldingPane: View {
                     InlineError(message: "Couldn't load the value history") { Task { await loadChart() } }
                 } else if points.count > 1 {
                     TimeSeriesChart(points: points, color: Theme.invest, height: 140, currency: currency)
-                        .accessibilityLabel("Value of your \(holding.symbol ?? holding.name) position over time")
+                        .accessibilityLabel("Value of your \(holding.title) position over time")
                 }
                 // iPadPHolding.dc.html: a segmented period row on wider columns.
                 if width == .compact { PeriodChips(period: $period) } else { PeriodPicker(period: $period, options: PeriodChips.options) }
@@ -190,7 +186,7 @@ struct HoldingPane: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(holding.symbol ?? holding.name).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+                Text(holding.title).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
                 if layout == .inspector {
                     Chip(text: holding.assetType.uppercased(), tint: Theme.invest, background: Theme.investTint)
                 }
@@ -199,7 +195,7 @@ struct HoldingPane: View {
                     Button("Edit") { showEdit = true }.buttonStyle(.plain).font(.body.weight(.medium)).foregroundStyle(Theme.accent)
                 }
             }
-            Text(layout == .inspector ? (holding.description ?? holding.name) : subtitleLine)
+            Text(layout == .inspector ? (holding.description?.readable ?? holding.name.readable ?? "") : subtitleLine)
                 .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(price.map { $0.money(currency) } ?? "\u{2014}").font(.system(size: 26, weight: .bold)).monospacedDigit()
@@ -236,19 +232,17 @@ struct HoldingPane: View {
     }
 
     private func trade(_ operation: AddModel.InvestOperation) {
-        record(AddModel.InvestPrefill(operation: operation, symbol: holding.symbol, accountId: positions.first?.accountId))
+        record(WealthModel.tradePrefill(operation, holding: holding, positions: positions))
     }
 
     // MARK: Position
 
     private var position: some View {
-        let unrealized = native ? holding.unrealizedGainNative ?? holding.unrealizedGainDisplay : holding.unrealizedGainDisplay
-        let total = native ? holding.totalReturnNative ?? holding.totalReturnDisplay : holding.totalReturnDisplay
-        let dividends = native ? holding.dividendsNative ?? holding.dividendsDisplay : holding.dividendsDisplay
-        let value = native ? holding.marketValueNative ?? holding.marketValueDisplay : holding.marketValueDisplay
-        let avg = native ? holding.avgCostNative : holding.avgCostDisplay
+        let figures = figures
+        let unrealized = figures.unrealized, total = figures.totalReturn, dividends = figures.dividends
+        let value = figures.value, avg = figures.avgCost
         let size: CGFloat = layout == .page ? 19 : 15
-        let accounts = Set(positions.compactMap(\.accountName)).sorted()
+        let accounts = WealthModel.heldIn(positions)
         return VStack(alignment: .leading, spacing: 12) {
             if layout != .inspector { Text("Your position").font(.headline).foregroundStyle(Theme.text) }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: layout == .page ? 16 : 10) {
@@ -329,15 +323,12 @@ struct HoldingPane: View {
         }
     }
 
-    private var accountLabel: String { Set(positions.compactMap(\.accountName)).sorted().joined(separator: ", ") }
+    private var accountLabel: String { WealthModel.heldIn(positions).joined(separator: ", ") }
 
     private func lotRow(_ lot: HoldingLots.Lot) -> some View {
         let opened = APIDate.parse(lot.openDate)
-        let shortTerm = opened.map { (Calendar(identifier: .gregorian).dateComponents([.day], from: $0, to: Fixtures.today)
-            .day ?? 0) < 365 } ?? false
-        let gain = price.flatMap { price in
-            lot.costPerShare > 0 && lot.currency == currency ? (price - lot.costPerShare) / lot.costPerShare * 100 : nil
-        }
+        let shortTerm = WealthModel.isShortTerm(lot, today: Fixtures.today)
+        let gain = WealthModel.lotGain(lot, price: price, currency: currency)
         let shares = lot.qtyRemaining.formatted(.number.precision(.fractionLength(0...4)))
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
@@ -366,7 +357,7 @@ extension HoldingPane {
             InlineError(message: "Couldn't load recent activity") { Task { await load() } }
         } else if !activity.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Recent \(holding.symbol ?? holding.name) activity").font(.headline).foregroundStyle(Theme.text)
+                Text("Recent \(holding.title) activity").font(.headline).foregroundStyle(Theme.text)
                 ForEach(Array(activity.enumerated()), id: \.element.id) { index, transaction in
                     if index > 0 { Divider() }
                     HStack {
@@ -426,12 +417,9 @@ extension HoldingPane {
         guard layout == .page else { return }
         do {
             let performance = try await session.api.holdingPerformance(period: period)
-            let ids = Set(positions.map(\.id))
-            let series = performance.points.compactMap { point -> ValuePoint? in
-                let members = point.members.filter { ($0.id.map(ids.contains) ?? false) || $0.name == holding.symbol }
-                return members.isEmpty ? nil : ValuePoint(day: point.day, value: members.reduce(0) { $0 + $1.value })
-            }
-            points = WealthModel.trim(series, period: period, today: Fixtures.today) { $0.day }
+            points = WealthModel.holdingSeries(
+                performance, holding: holding, positionIds: Set(positions.map(\.id)), period: period, today: Fixtures.today
+            )
             chartFailed = false
         } catch is CancellationError {
         } catch {

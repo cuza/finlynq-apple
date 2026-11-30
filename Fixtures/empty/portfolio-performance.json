@@ -1,0 +1,1 @@
+{"success":true,"data":{"period":"1y","accountId":null,"from":"2025-11-10","to":"2026-11-10","currency":"USD","series":[],"twrr":{"period":0,"annualized":0,"hadContributions":true},"mwrr":{"irr":0,"converged":true},"netNewMoney":0,"incomeCategoriesResolved":true,"gapsFilledDays":0}}

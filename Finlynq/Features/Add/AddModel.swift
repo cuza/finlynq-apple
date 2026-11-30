@@ -47,6 +47,10 @@ final class AddModel {
     var date = Date()
     var payee = ""
     var note = ""
+    /// The payee suggestions, loaded on the Payee field's first focus and kept for the sheet.
+    var payeeOptions: [PayeeOption]?
+    /// The category a picked payee filled in, and that payee's name.
+    private var payeeFill: (categoryId: Int, payee: String)?
     /// Symbol to pick once holdings load.
     var prefillSymbol: String?
     /// Decides whether "1,234" is a thousand or a decimal when typed.
@@ -146,6 +150,50 @@ final class AddModel {
         }
         let text = "Add \(amount.money(currency))"
         return categoryName.map { "\(text) to \($0)" } ?? text
+    }
+
+    /// The payee whose last category is the one picked, for "Groceries, as last time at Loblaws". Nil once the user
+    /// picks a category themselves.
+    var categoryFilledBy: String? {
+        guard let payeeFill, payeeFill.categoryId == categoryId else { return nil }
+        return payeeFill.payee
+    }
+
+    /// Takes a picked payee suggestion. Its last category replaces the category unless the user picked one themselves.
+    func pickPayee(_ option: PayeeOption, categories: [Category]) {
+        payee = option.name
+        guard let id = option.categoryId, categoryId == nil || categoryFilledBy != nil,
+              categories.contains(where: { $0.id == id && $0.type == kind.categoryType }) else { return }
+        categoryId = id
+        payeeFill = (id, option.name)
+    }
+
+    // MARK: Accounts and categories
+
+    /// Picks the first open account that isn't a brokerage, else the first open one, when none is picked. The Invest
+    /// form picks its own accounts.
+    func applyDefaultAccount(_ accounts: [Account]) {
+        guard accountId == nil, kind != .invest else { return }
+        let open = accounts.filter { !$0.archived }
+        accountId = open.first { !$0.isInvestment }?.id ?? open.first?.id
+    }
+
+    /// A new kind starts with no category and the default account.
+    func kindChanged(accounts: [Account]) {
+        categoryId = nil
+        accountId = nil
+        toAccountId = nil
+        applyDefaultAccount(accounts)
+    }
+
+    /// The quick categories, with a category picked from "All" shown in place of the last one.
+    func displayedCategories(quick: [Category], all: [Category]) -> [Category] {
+        var list = quick.isEmpty ? Self.quickCategories(recent: [], all: all, kind: kind) : quick
+        if let id = categoryId, !list.contains(where: { $0.id == id }),
+           let picked = all.first(where: { $0.id == id && $0.type == kind.categoryType }) {
+            list = Array(list.prefix(6)) + [picked]
+        }
+        return list
     }
 
     // MARK: Saving

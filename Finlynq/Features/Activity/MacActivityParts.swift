@@ -181,7 +181,7 @@ struct ActivityBulkInspector: View {
     /// A popup's value: the rows' shared one, or nil ("Mixed"). Picking a value applies it to every row.
     private func common(_ key: KeyPath<Transaction, Int?>, _ change: @escaping (Int) -> TransactionChanges) -> Binding<Int?> {
         Binding {
-            Set(rows.map { $0[keyPath: key] }).count == 1 ? rows.first?[keyPath: key] : nil
+            ActivityModel.common(rows, key)
         } set: { value in
             guard let value else { return }
             let ids = rows.map(\.id)
@@ -204,22 +204,12 @@ struct ActivityBulkInspector: View {
         return first == last ? first.formatted(format) : "\(first.formatted(format)) to \(last.formatted(format))"
     }
 
-    /// Adds the typed tags to each row's own, then clears the field. Rows that end up with the same tags share a request.
+    /// Adds the typed tags to each row's own, then clears the field.
     private func addTags() {
-        let added = Self.tagList(tags)
-        guard !added.isEmpty else { return }
-        let merged = Dictionary(grouping: rows) { row in
-            let current = Self.tagList(row.tags ?? "")
-            return (current + added.filter { !current.contains($0) }).joined(separator: ", ")
-        }
+        let text = tags
+        guard !ActivityStore.tagChanges(adding: text, to: rows).isEmpty else { return }
         tags = ""
-        Task {
-            for (value, group) in merged { await store.change(ids: group.map(\.id), .init(tags: value), session: session) }
-        }
-    }
-
-    private static func tagList(_ text: String) -> [String] {
-        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        Task { await store.addTags(text, to: rows, session: session) }
     }
 
     /// The rows' sum in their own currency, with the display-currency figure beside it ("≈ ₹19,534 in INR"). Rows in

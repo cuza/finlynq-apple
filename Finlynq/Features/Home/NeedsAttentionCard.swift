@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// The attention list. Each row opens the screen that resolves it. Empty shows "You're all caught up".
+/// The attention list. Each row opens the screen that resolves it. Empty shows "You're all caught up". When `total`
+/// is more than the rows shown, a "Show all" row opens the full list.
 struct NeedsAttentionCard: View {
     let items: [AttentionItem]
+    var total = 0
     var layout = HomeLayout.phone
 
     var body: some View {
@@ -16,16 +18,41 @@ struct NeedsAttentionCard: View {
                         .padding(.vertical, layout.rowPadding)
                 } else {
                     DividedRows(items: items) { item in
-                        NavigationLink(value: item.route) { row(item) }.buttonStyle(.plain)
+                        NavigationLink(value: item.route) { AttentionRow(item: item, layout: layout) }.buttonStyle(.plain)
+                    }
+                    if total > items.count {
+                        Divider()
+                        NavigationLink(value: AppRoute.attention) { showAll }.buttonStyle(.plain)
                     }
                 }
             }
         }
     }
 
-    private func row(_ item: AttentionItem) -> some View {
+    /// "Show all 11", lined up with the row titles.
+    private var showAll: some View {
+        HStack(spacing: 12) {
+            Text("Show all \(total)").font(layout.rowTitle).foregroundStyle(Theme.accent)
+                .padding(.leading, layout.tileSize + (layout == .mac ? 10 : 12))
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary.opacity(0.7))
+                .accessibilityHidden(true)
+        }
+        .padding(.top, layout.rowPadding + 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Show all \(total) items that need attention")
+    }
+}
+
+/// One attention row: the tile, the title and detail, an optional trailing amount and a chevron.
+struct AttentionRow: View {
+    let item: AttentionItem
+    var layout = HomeLayout.phone
+
+    var body: some View {
         HStack(spacing: layout == .mac ? 10 : 12) {
-            tile(item)
+            AttentionTile(item: item, layout: layout)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(layout.rowTitle).foregroundStyle(Theme.text).lineLimit(2)
                 Text(item.subtitle).font(layout.rowDetail).foregroundStyle(Theme.secondary).lineLimit(2)
@@ -47,9 +74,14 @@ struct NeedsAttentionCard: View {
         if case .budgetWarning(_, _, let left) = kind, left >= 0 { return Theme.warning }
         return Theme.negative
     }
+}
 
-    @ViewBuilder
-    private func tile(_ item: AttentionItem) -> some View {
+/// A row's tile: the review count, a budget warning's mark, or a symbol colored by severity.
+struct AttentionTile: View {
+    let item: AttentionItem
+    var layout = HomeLayout.phone
+
+    var body: some View {
         let size = layout.tileSize
         switch item.kind {
         case .review(let count):
@@ -67,6 +99,12 @@ struct NeedsAttentionCard: View {
             )
         case .billsThisWeek: IconTile(symbol: "calendar", tint: Theme.invest, background: Theme.investTint, size: size)
         case .applePay: IconTile(symbol: "creditcard", tint: Theme.warning, background: Theme.warningTint, size: size)
+        case let .spotlight(_, symbol, tone):
+            switch tone {
+            case .critical: IconTile(symbol: symbol, tint: Theme.negative, background: Theme.negativeTint, size: size)
+            case .warning: IconTile(symbol: symbol, tint: Theme.warning, background: Theme.warningTint, size: size)
+            case .today, .info: IconTile(symbol: symbol, tint: Theme.accent, background: Theme.accentTint, size: size)
+            }
         }
     }
 }

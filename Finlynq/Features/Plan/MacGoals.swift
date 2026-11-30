@@ -38,20 +38,7 @@ struct MacGoals: View {
     @State private var writeError: String?
     @State private var attempt = 0
 
-    nonisolated struct Row: Identifiable {
-        let goal: Goal
-        let name: String
-        let account: String
-        let saved: Double
-        let target: Double
-        let progress: Double
-        /// A month, or -1 for a goal without a target date.
-        let needed: Double
-        /// `distantFuture` for a goal without a target date, so those sort last.
-        let deadline: Date
-        let currency: String
-        var id: Int { goal.id }
-    }
+    typealias Row = GoalModel.TableRow
 
     private var today: Date { Fixtures.today }
     private var active: [Goal] { goals.filter { $0.status != "completed" } }
@@ -114,35 +101,16 @@ struct MacGoals: View {
 
     private func totals(_ balance: [(Date, Double)]?) -> some View {
         let sources = active.map { GoalModel.amounts($0).currency }
-        // Goals linked to the same accounts count the same money, so each set of accounts counts once.
-        // ponytail: goals whose account sets only partly overlap still count the shared account twice.
-        let pools = Dictionary(grouping: active) { GoalStyle.accountIds($0).sorted() }
-        let saved = pools.reduce(0.0) { sum, pool in
-            let currents = pool.value.map { GoalModel.amounts($0).current }
-            return sum + (pool.key.isEmpty ? currents.reduce(0, +) : currents.max() ?? 0)
-        }
-        let names = Array(Set(active.flatMap { $0.accounts ?? [] })).sorted()
-        let toSave = active.reduce(0.0) { sum, goal in
-            let amounts = GoalModel.amounts(goal)
-            return sum + max(amounts.target - amounts.current, 0)
-        }
-        let dated = active.compactMap { goal in GoalStyle.deadline(goal).map { (goal, $0) } }
-        let needed = dated.reduce(0.0) { sum, item in
-            let amounts = GoalModel.amounts(item.0)
-            return sum + GoalModel.monthlyNeeded(current: amounts.current, target: amounts.target, targetDate: item.1, today: today)
-        }
-        let neededDetail = switch dated.count {
-        case 0: "No goal has a target date"
-        case 1: "For \(dated[0].0.displayName)"
-        default: "For \(dated.count) goals with a date"
-        }
+        let totals = GoalModel.totals(active, today: today)
+        let names = totals.accounts
         let pace = balance.map { GoalModel.monthlyPace($0, today: today) }
         return HStack(spacing: 12) {
-            MacKPI(label: "Saved toward goals", value: saved.total(currency, over: sources),
+            MacKPI(label: "Saved toward goals", value: totals.saved.total(currency, over: sources),
                    detail: names.isEmpty ? "in \(currency)" : "In \(names.joined(separator: ", ")) \u{00B7} in \(currency)")
-            MacKPI(label: "Still to save", value: toSave.total(currency, over: sources),
+            MacKPI(label: "Still to save", value: totals.toSave.total(currency, over: sources),
                    detail: "Across \(active.count) \(active.count == 1 ? "goal" : "goals")")
-            MacKPI(label: "Needed a month", value: dated.isEmpty ? "\u{2013}" : needed.total(currency, over: sources), detail: neededDetail)
+            MacKPI(label: "Needed a month", value: totals.dated.isEmpty ? "\u{2013}" : totals.needed.total(currency, over: sources),
+                   detail: totals.neededDetail)
             MacKPI(label: "Your pace", value: pace.map { $0.wholeMoney(currency) } ?? "\u{2013}",
                    color: (pace ?? 0) > 0 ? Theme.positive : Theme.text, detail: "A month, last 6 months")
         }
@@ -150,20 +118,7 @@ struct MacGoals: View {
 
     // MARK: Table
 
-    private var rows: [Row] {
-        goals.map { goal in
-            let amounts = GoalModel.amounts(goal)
-            let deadline = GoalStyle.deadline(goal)
-            let needed = deadline.map {
-                GoalModel.monthlyNeeded(current: amounts.current, target: amounts.target, targetDate: $0, today: today)
-            }
-            return Row(goal: goal, name: goal.displayName, account: (goal.accounts ?? []).joined(separator: ", "),
-                       saved: amounts.current, target: amounts.target,
-                       progress: amounts.target > 0 ? amounts.current / amounts.target : 0,
-                       needed: needed ?? -1, deadline: deadline ?? .distantFuture, currency: amounts.currency)
-        }
-        .sorted(using: sortOrder)
-    }
+    private var rows: [Row] { GoalModel.tableRows(goals, today: today).sorted(using: sortOrder) }
 
     private var table: some View {
         let rows = rows
@@ -219,7 +174,7 @@ struct MacGoals: View {
             }
             .width(min: 140, ideal: 240)
             TableColumn("Needed", value: \.needed) { row in
-                Text(neededText(row)).monospacedDigit().lineLimit(1)
+                Text(row.neededText).monospacedDigit().lineLimit(1)
                     .foregroundStyle(row.needed < 0 ? HierarchicalShapeStyle.secondary : .primary)
             }
             .width(min: 100, ideal: 130)
@@ -235,11 +190,6 @@ struct MacGoals: View {
         Text(value.wholeMoney(currency)).fontWeight(.semibold).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private func neededText(_ row: Row) -> String {
-        if row.goal.status == "completed" { return "Completed" }
-        return row.needed < 0 ? "No date" : "\(row.needed.wholeMoney(row.currency)) a month"
-    }
-
     @ViewBuilder
     private func menu(_ ids: Set<Int>) -> some View {
         if ids.count == 1, let goal = goals.first(where: { $0.id == ids.first }) {
@@ -247,7 +197,7 @@ struct MacGoals: View {
             Button("Open") { opened = .goal(goal.id) }
             Button("Edit Goal\u{2026}") { present(.editGoal(goal)) }
             Button(completed ? "Mark Active" : "Mark Complete") {
-                write { try await session.api.updateGoal(GoalUpdate(id: goal.id, status: completed ? "active" : "completed")) }
+                write { try await session.api.updateGoal(GoalModel.toggleCompleted(goal)) }
             }
             Divider()
             Button("Delete Goal\u{2026}", role: .destructive) { pendingDelete = goal }

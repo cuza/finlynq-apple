@@ -1,6 +1,6 @@
 import Foundation
 
-// Shapes follow docs/api-reference.md. Only the fields the app uses are declared;
+// Shapes follow the server's route files. Only the fields the app uses are declared;
 // most are optional because the REST routes are not a stable contract.
 
 nonisolated struct SessionInfo: Decodable {
@@ -43,7 +43,9 @@ nonisolated struct Dashboard: Decodable {
         let balance: Double
         let convertedBalance: Double
         var id: Int { accountId }
-        var name: String { alias ?? accountName ?? "Account \(accountId)" }
+        /// The account's name. The alias (a short code such as the card's last digits, used to match imports) only
+        /// when the name is empty. An encrypted value is never shown.
+        var name: String { [accountName, alias].compactMap { $0?.readable }.first { !$0.isEmpty } ?? "Account \(accountId)" }
         var isLiability: Bool { accountType == "L" }
     }
 
@@ -122,7 +124,16 @@ nonisolated struct Account: Decodable, Identifiable, Hashable {
     /// How a CSV's column mapping is applied: confirm or auto.
     let csvMappingMode: String?
     let note: String?
-    var displayName: String { alias ?? name ?? "Account \(id)" }
+    /// The note, unless it is still encrypted ("v1:..."): the server decrypts an account's name and alias but sends
+    /// the note as stored, and the app has no key to read it.
+    var readableNote: String? { note?.readable }
+    /// The account's name, else its alias, as `Dashboard.Balance.name`.
+    var displayName: String { [name, alias].compactMap { $0?.readable }.first { !$0.isEmpty } ?? "Account \(id)" }
+}
+
+nonisolated extension String {
+    /// Nil for a value the server sent still encrypted ("v1:..."), which the app has no key to read.
+    var readable: String? { hasPrefix("v1:") ? nil : self }
 }
 
 /// `POST /api/accounts`. `type` is A (asset) or L (liability).

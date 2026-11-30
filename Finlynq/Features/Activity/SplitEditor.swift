@@ -6,6 +6,14 @@ struct SplitDraft: Identifiable, Equatable {
     var categoryId: Int?
     var amount: Double
     var note = ""
+    /// The saved split's description and tags. The editor doesn't change them, but saving replaces every split, so
+    /// they go back with it.
+    var description: String?
+    var tags: String?
+    /// True when `note` shows the description because the split had no note; saving then keeps it a description.
+    var noteIsDescription = false
+    /// True when a saved field came back still encrypted ("v1:..."). Saving would clear it or encrypt it twice.
+    var unreadable = false
 
     /// True when the parts add up to the transaction's amount to the cent.
     nonisolated static func isBalanced(total: Double, amounts: [Double]) -> Bool {
@@ -13,12 +21,28 @@ struct SplitDraft: Identifiable, Equatable {
         return cents(amounts.reduce(0, +)) == cents(abs(total))
     }
 
+    static let unreadableMessage = "Some of these splits have text this device can't read. Change them on the web so it isn't lost."
+
     nonisolated static func inputs(_ drafts: [SplitDraft], total: Double) -> [SplitInput] {
         let sign: Double = total < 0 ? -1 : 1
-        return drafts.map { SplitInput(categoryId: $0.categoryId, amount: sign * $0.amount, note: $0.note.isEmpty ? nil : $0.note) }
+        return drafts.map { draft in
+            let typedNote = draft.noteIsDescription && draft.note == draft.description ? "" : draft.note
+            return SplitInput(categoryId: draft.categoryId, amount: sign * draft.amount, note: typedNote.isEmpty ? nil : typedNote,
+                              description: draft.description, tags: draft.tags)
+        }
     }
 
     private nonisolated static func cents(_ value: Double) -> Int { Int((value * 100).rounded()) }
+}
+
+extension SplitDraft {
+    /// A saved split as a draft. The note field shows the note, else the description; encrypted text shows as empty.
+    init(saved split: Split) {
+        let note = split.note?.readable, description = split.description?.readable
+        self.init(categoryId: split.categoryId, amount: abs(split.amount), note: note ?? description ?? "",
+                  description: split.description, tags: split.tags, noteIsDescription: note == nil && description != nil,
+                  unreadable: [split.note, split.description, split.tags].contains { $0?.hasPrefix("v1:") == true })
+    }
 }
 
 /// The split card (Transaction.dc.html): title and Balanced or Left/Over badge, a bar of the parts, one row per

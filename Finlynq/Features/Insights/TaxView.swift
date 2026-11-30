@@ -40,11 +40,7 @@ struct TaxView: View {
 
     // MARK: Figures
 
-    /// The year's currencies, the most used first. Dividends and gains are in each holding's own currency.
-    func currencies(_ data: Data) -> [String] {
-        let codes = (data.dividends?.rows ?? []).map(\.currency) + (data.gains?.rows ?? []).map(\.currency)
-        return Dictionary(grouping: codes, by: { $0 }).sorted { $0.value.count > $1.value.count }.map(\.key)
-    }
+    func currencies(_ data: Data) -> [String] { TaxModel.currencies(data) }
 
     func currency(_ data: Data) -> String { currencies(data).first ?? session.currency }
 
@@ -55,23 +51,7 @@ struct TaxView: View {
         return "\(year)."
     }
 
-    func export(_ data: Data) -> CSVExport {
-        var lines = ["Kind,Date,Holding,Account,Quantity,Amount,Currency,Term"]
-        for row in data.dividends?.rows ?? [] {
-            let kind = row.isWithholding == true ? "Withholding" : row.isReinvested == true ? "Dividend reinvested" : "Dividend"
-            let text = [kind, String(row.date.prefix(10)), row.holdingName ?? row.payee ?? "", row.accountName ?? ""]
-            lines.append((text.map(CSV.text) + ["", CSV.number(row.amount), row.currency, ""])
-                .joined(separator: ","))
-        }
-        for row in data.gains?.rows ?? [] {
-            let text = ["Realized gain", String(row.closeDate.prefix(10)), row.holdingName ?? "", row.accountName ?? ""]
-            let numbers = [
-                CSV.number(row.qtyClosed), CSV.number(row.realizedGain), row.currency, row.term ?? ""
-            ]
-            lines.append((text.map(CSV.text) + numbers).joined(separator: ","))
-        }
-        return CSVExport(name: "Finlynq tax \(year).csv", text: lines.joined(separator: "\n") + "\n")
-    }
+    func export(_ data: Data) -> CSVExport { TaxModel.export(data, year: year) }
 
     // MARK: Layout
 
@@ -374,8 +354,7 @@ private struct TaxGainsCard: View {
     @ViewBuilder
     private func content(_ gains: RealizedGains) -> some View {
         let rows = gains.rows.sorted { $0.closeDate < $1.closeDate }
-        let long = rows.filter(\.isLong).reduce(0) { $0 + $1.realizedGain }
-        let short = rows.filter { !$0.isLong }.reduce(0) { $0 + $1.realizedGain }
+        let (long, short) = TaxModel.split(rows)
         let sales = "\(rows.count) \(rows.count == 1 ? "sale" : "sales")"
         let total = Text(MoneyText.format(gains.totals.realizedGain, currency: currency, signed: true))
             .font(.system(size: width == .compact ? 26 : 34, weight: .bold))

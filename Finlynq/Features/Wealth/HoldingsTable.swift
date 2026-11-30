@@ -131,7 +131,7 @@ struct HoldingsTable: View {
                 header(visible)
                 if groupByAccount {
                     let positions = overview.holdings ?? []
-                    ForEach(Set(positions.compactMap(\.accountName)).sorted(), id: \.self) { account in
+                    ForEach(WealthModel.heldIn(positions), id: \.self) { account in
                         Text(account).font(.callout.weight(.semibold)).foregroundStyle(Theme.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.top, 10).padding(.bottom, 4)
                         let symbols = Set(positions.filter { $0.accountName == account }.compactMap { $0.symbol ?? $0.name })
@@ -200,8 +200,8 @@ struct HoldingsTable: View {
         return Button { selected = holding.key } label: {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(holding.symbol ?? holding.name).fontWeight(.semibold)
-                    if let description = holding.description ?? (holding.name != holding.symbol ? holding.name : nil) {
+                    Text(holding.title).fontWeight(.semibold)
+                    if let description = holding.longName {
                         Text(description).foregroundStyle(Theme.text.opacity(0.85))
                     }
                 }

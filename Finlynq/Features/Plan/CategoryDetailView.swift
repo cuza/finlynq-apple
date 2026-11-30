@@ -13,54 +13,49 @@ struct CategoryDetailView: View {
     @Environment(\.layoutWidth) private var width
     @Environment(\.layoutColumn) private var column
     @Environment(Session.self) private var session
-    @State private var editing = false
-    @State private var draft = ""
+    /// Shows BudgetLineSheet and BudgetRulesPage.
+    @State var editsBudget = false
+    @State var showsRules = false
     @State private var saveError: String?
-    /// The server's 3-month average and the budget as last loaded, for the Budget menu.
+    /// The server's 3-month average as last loaded, for the Budget menu.
     @State private var average3: Double?
-    @State private var budgeted = 0.0
     /// Bumped by an inline Retry to load again.
     @State var attempt = 0
 
-    struct Data {
-        let budget: BudgetMonth
-        let trends: Trends
-        /// The last 12 months of this category's transactions; nil when that request failed.
-        let transactions: [Transaction]?
-    }
+    typealias Data = CategoryDetailModel.Data
 
     private static let calendar = Calendar(identifier: .gregorian)
     var monthKey: String { BudgetModel.monthKey(month) }
-    private var months: [String] {
-        StatementModel.months(from: Self.calendar.date(byAdding: .month, value: -11, to: month) ?? month, to: month)
-    }
+    private var months: [String] { CategoryDetailModel.months(month) }
     var category: Category? { session.categories.first { $0.id == categoryId } }
     var currency: String { session.currency }
 
     var body: some View {
         Reloader(id: "\(categoryId)|\(monthKey)|\(session.revision)|\(attempt)", source: "category") { try await load() } content: { data in
             let figures = figures(data)
-            content(data).onChange(of: [figures.line?.average3, figures.budgeted], initial: true) {
-                (average3, budgeted) = (figures.line?.average3, figures.budgeted)
-            }
+            content(data).onChange(of: figures.line?.average3, initial: true) { average3 = figures.line?.average3 }
         }
         #if os(macOS)
         .background(style == .inspector ? Theme.toolbar : Theme.page, ignoresSafeAreaEdges: style == .inspector ? [] : .all)
         #else
         .background(Theme.page)
         #endif
-        .modifier(PushedPageBar(enabled: style == .page, title: category?.displayName ?? "Category") { menu })
-        .alert("Monthly budget", isPresented: $editing) {
-            TextField("Amount", text: $draft)
-            #if os(iOS)
-                .keyboardType(.decimalPad)
-            #endif
-            // Text that isn't a number is ignored; "Clear budget" in the menu is the way to remove one.
-            Button("Save") { if let amount = BudgetModel.amount(draft) { Task { await save(amount) } } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("\(category?.displayName ?? "This category") in \(month.formatted(.dateTime.month(.wide).year()))")
+        // MacCategory has its own Budget popover in the toolbar.
+        .modifier(PushedPageBar(enabled: style == .page, title: category?.displayName ?? "Category") { if !macDesign { menu } })
+        .sheet(isPresented: $editsBudget) {
+            BudgetLineSheet(categoryId: categoryId, name: category?.displayName ?? "Category", month: month)
         }
+        .navigationDestination(isPresented: $showsRules) {
+            BudgetRulesPage(categoryId: categoryId, name: category?.displayName ?? "Category", month: monthKey)
+        }
+        #if DEBUG
+        .task {
+            let route = DebugRoute.current?.name ?? ""
+            guard !macDesign, style == .page else { return }
+            if route.hasPrefix("budget-line:") { editsBudget = true }
+            if route.hasPrefix("budget-rule") { showsRules = true }
+        }
+        #endif
         .alert("Couldn't save the budget", isPresented: Binding { saveError != nil } set: { if !$0 { saveError = nil } }) {
             Button("OK") {}
         } message: {
@@ -70,14 +65,13 @@ struct CategoryDetailView: View {
 
     private func load() async throws -> Data {
         let api = session.api
-        let first = months.first.map { $0 + "-01" } ?? APIDate.string(month)
-        let end = Self.calendar.dateInterval(of: .month, for: month).map { APIDate.string($0.end.addingTimeInterval(-1)) } ?? first
+        let range = CategoryDetailModel.range(month)
+        let query = CategoryDetailModel.transactionQuery(categoryId: categoryId, month: month)
         async let budget = api.budgetMonth(monthKey)
-        async let trends = api.trends(from: first, to: end)
-        async let transactions = optionalLoad("category transactions") {
-            try await api.transactions(TransactionQuery(categoryId: categoryId, startDate: first, endDate: end, limit: 500)).data
-        }
-        return try await Data(budget: budget, trends: trends, transactions: transactions)
+        async let trends = api.trends(from: range.start, to: range.end)
+        async let transactions = optionalLoad("category transactions") { try await api.transactions(query).data }
+        let line = try await BudgetLineData.load(api, categoryId: categoryId, month: monthKey, budget: budget)
+        return try await Data(budget: budget, trends: trends, transactions: transactions, rules: line.rules)
     }
 
     func save(_ amount: Double?) async {
@@ -93,7 +87,7 @@ struct CategoryDetailView: View {
     private var menu: some View {
         Menu {
             #if os(macOS)
-            Button("Edit Budget\u{2026}", systemImage: "pencil") { draftAndEdit(budgeted: budgeted) }.keyboardShortcut("e")
+            Button("Edit Budget\u{2026}", systemImage: "pencil") { editsBudget = true }.keyboardShortcut("e")
             Divider()
             #endif
             if let average3, average3 > 0 {
@@ -119,40 +113,27 @@ struct CategoryDetailView: View {
     }
 
     // MARK: Figures
-    struct Figures {
-        let line: BudgetMonth.Line?
-        let group: String
-        let spent: Double
-        let budgeted: Double
-        /// Spending per month key, months without spending left out.
-        let byMonth: [String: Double]
-        let usual: StatementModel.Usual?
-        let lastYear: Double?
-    }
+    typealias Figures = CategoryDetailModel.Figures
 
     func figures(_ data: Data) -> Figures {
-        let pair = data.budget.spending.flatMap { group in group.lines.map { (group, $0) } }
-            .first { $0.1.categoryId == categoryId || $0.1.key == "c:\(categoryId)" }
-        let trend = data.trends.expenses.first { $0.categoryId == categoryId }
-        let byMonth = (trend?.periods ?? [:]).filter { months.contains($0.key) && $0.value != 0 }
-        let spent = pair?.1.actual ?? byMonth[monthKey] ?? 0
-        let lastYearKey = Self.calendar.date(byAdding: .year, value: -1, to: month).map(BudgetModel.monthKey)
-        return Figures(
-            line: pair?.1, group: category?.group ?? pair?.0.name ?? "", spent: spent, budgeted: pair?.1.budgeted ?? 0,
-            byMonth: byMonth,
-            usual: StatementModel.usual(spent, periods: byMonth, month: monthKey,
-                                        share: StatementModel.monthShare(from: month, through: Fixtures.today)),
-            lastYear: lastYearKey.flatMap { trend?.periods[$0] }
-        )
+        CategoryDetailModel.figures(data, categoryId: categoryId, group: category?.group, month: month, today: Fixtures.today)
     }
 
     // MARK: Layout
+    private var macDesign: Bool {
+        #if os(macOS)
+        style == .page && LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.category)
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder
     private func content(_ data: Data) -> some View {
         let figures = figures(data)
         switch style {
         #if os(macOS)
-        case .page where LayoutWidth.fitsMacDesign(width, column: column, needs: MacDesignWidth.category):
+        case .page where macDesign:
             MacCategory(page: self, data: data, figures: figures)
         #endif
         case .page:
@@ -197,7 +178,7 @@ struct CategoryDetailView: View {
     }
 
     private func status(_ figures: Figures) -> BudgetModel.LineStatus {
-        BudgetModel.lineStatus(spent: figures.spent, budget: figures.budgeted)
+        BudgetModel.lineStatus(spent: figures.spent, budget: figures.available)
     }
 
     func statusColor(_ figures: Figures) -> Color {
@@ -209,12 +190,12 @@ struct CategoryDetailView: View {
     }
 
     private func usedLine(_ figures: Figures, font: Font) -> some View {
-        let left = figures.budgeted - figures.spent
+        let left = figures.left
         let days = BudgetModel.daysRemaining(today: Fixtures.today, month: month)
         let perDay = BudgetModel.leftPerDay(left: left, today: Fixtures.today, month: month)
         let state = status(figures)
         return HStack {
-            Text("\((figures.spent / figures.budgeted).formatted(.percent.precision(.fractionLength(0)))) used")
+            Text("\((figures.spent / figures.available).formatted(.percent.precision(.fractionLength(0)))) used")
                 .fontWeight(state == .ok ? .regular : .semibold)
                 .foregroundStyle(state == .over ? Theme.negative : state == .warn ? Theme.warning : Theme.secondary)
             Spacer()
@@ -226,19 +207,19 @@ struct CategoryDetailView: View {
     }
 
     private func leftCard(_ figures: Figures) -> some View {
-        let left = figures.budgeted - figures.spent
+        let left = figures.left
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                if figures.budgeted > 0 {
+                if figures.hasBudget {
                     Text(left >= 0 ? "Left this month" : "Over this month").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
                     let hero = Text(abs(left).wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit()
                         .foregroundStyle(left >= 0 ? Theme.text : Theme.negative)
-                    let spent = Text("\(figures.spent.wholeMoney(currency)) of \(figures.budgeted.wholeMoney(currency)) spent")
+                    let spent = Text("\(figures.spent.wholeMoney(currency)) of \(figures.available.wholeMoney(currency)) spent")
                         .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit()
                     // Under the hero, as iPadPCategory draws it: beside it, the figure wraps to two lines.
                     hero
                     spent
-                    ProgressLine(value: figures.spent / figures.budgeted, color: statusColor(figures), height: 8)
+                    ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 8)
                     usedLine(figures, font: .subheadline)
                 } else {
                     Text("Spent this month").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
@@ -246,31 +227,20 @@ struct CategoryDetailView: View {
                         .foregroundStyle(Theme.text)
                 }
                 Divider().padding(.vertical, 4)
-                HStack {
-                    Text("Budget").foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(figures.budgeted > 0 ? "\(figures.budgeted.wholeMoney(currency)) / month" : "Not budgeted")
-                        .fontWeight(figures.budgeted > 0 ? .semibold : .regular)
-                        .foregroundStyle(figures.budgeted > 0 ? Theme.text : Theme.secondary)
-                    Button(figures.budgeted > 0 ? "Edit" : "Set") { draftAndEdit(budgeted: figures.budgeted) }
-                        .buttonStyle(.plain).foregroundStyle(Theme.accent).padding(.leading, 14)
-                }
-                .font(.body).monospacedDigit()
-                averageButton(figures)
+                budgetRows(figures)
             }
         }
     }
 
-    func draftAndEdit(budgeted: Double) {
-        draft = budgeted > 0 ? BudgetModel.draft(budgeted) : ""
-        editing = true
-    }
-
-    /// "Use 3-month average": sets the budget to the server's average of the three months before this one.
+    /// "Use 3-month average": sets the budget to the server's average of the three months before this one. On a month
+    /// that rules make, the server keeps it as "only this amount" for that month.
     @ViewBuilder
-    private func averageButton(_ figures: Figures) -> some View {
-        if let average = figures.line?.average3, average > 0, average.rounded() != figures.budgeted.rounded() {
-            UseAverageButton(average: average, currency: currency, small: style == .inspector) { Task { await save(average.rounded()) } }
+    func averageButton(_ figures: Figures) -> some View {
+        if let average = CategoryDetailModel.averageToOffer(figures) {
+            let detail = figures.line?.plan?.ruleMade == true ? "\(month.formatted(.dateTime.month(.wide))) only, instead of the rule" : nil
+            UseAverageButton(average: average, currency: currency, small: style == .inspector, detail: detail) {
+                Task { await save(average.rounded()) }
+            }
         }
     }
 }
@@ -396,7 +366,7 @@ extension CategoryDetailView {
     // MARK: Mac inspector
 
     private func inspector(_ data: Data, _ figures: Figures) -> some View {
-        let left = figures.budgeted - figures.spent
+        let left = figures.left
         return VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -406,17 +376,17 @@ extension CategoryDetailView {
                             .joined(separator: " \u{00B7} "))
                             .font(.callout).foregroundStyle(Theme.secondary)
                     }
-                    if figures.budgeted > 0 {
+                    if figures.hasBudget {
                         HStack(alignment: .firstTextBaseline) {
                             Text(abs(left).wholeMoney(currency)).font(.system(size: 24, weight: .bold))
                                 .foregroundStyle(left >= 0 ? Theme.text : Theme.negative)
                             Text(left >= 0 ? "left" : "over").foregroundStyle(Theme.secondary)
                             Spacer()
-                            Text("\(figures.spent.wholeMoney(currency)) of \(figures.budgeted.wholeMoney(currency))")
+                            Text("\(figures.spent.wholeMoney(currency)) of \(figures.available.wholeMoney(currency))")
                                 .foregroundStyle(Theme.secondary)
                         }
                         .monospacedDigit()
-                        ProgressLine(value: figures.spent / figures.budgeted, color: statusColor(figures), height: 6)
+                        ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 6)
                         usedLine(figures, font: .callout)
                     }
                     Card(padding: 12) {

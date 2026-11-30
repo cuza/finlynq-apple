@@ -23,10 +23,15 @@ nonisolated struct Transaction: Decodable, Identifiable, Hashable {
     let kind: String?
 
     var day: Date { APIDate.parse(date) ?? .distantPast }
-    var account: String { accountAlias ?? accountName ?? "" }
+    /// The account's name, else its alias, as `Account.displayName`.
+    var account: String { [accountName, accountAlias].compactMap { $0?.readable }.first { !$0.isEmpty } ?? "" }
+    /// The payee, else the holding, else the note: the server leaves the payee of transfers, swaps, opening balances
+    /// and loan interest empty and writes "Transfer to Savings" or "Swap (sell)" in the note.
+    /// Text that came back still encrypted ("v1:...") is skipped.
     var title: String {
-        if let payee, !payee.isEmpty { return payee }
-        if let portfolioHolding { return portfolioHolding }
+        if let payee = payee?.readable, !payee.isEmpty { return payee }
+        if let portfolioHolding = portfolioHolding?.readable { return portfolioHolding }
+        if let note = note?.readable, !note.isEmpty { return note }
         if linkId != nil { return "Transfer" }
         return categoryName ?? "Transaction"
     }
@@ -147,8 +152,11 @@ nonisolated struct SplitInput: Encodable {
     var categoryId: Int?
     var amount: Double
     var note: String?
+    /// Sent back as loaded: the server replaces every split on save, so a field left out is cleared.
+    var description: String?
+    var tags: String?
 
-    private enum CodingKeys: String, CodingKey { case categoryId, amount, note }
+    private enum CodingKeys: String, CodingKey { case categoryId, amount, note, description, tags }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -156,6 +164,8 @@ nonisolated struct SplitInput: Encodable {
         try container.encode(categoryId, forKey: .categoryId)
         try container.encode(amount, forKey: .amount)
         try container.encodeIfPresent(note, forKey: .note)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(tags, forKey: .tags)
     }
 }
 

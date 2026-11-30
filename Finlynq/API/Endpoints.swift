@@ -3,7 +3,7 @@ import OSLog
 
 private let reviewLog = Logger(subsystem: "dev.cuza.finlynq", category: "review")
 
-// One method per server call the screens make. Shapes are in docs/api-reference.md.
+// One method per server call the screens make. Shapes follow the server's route files.
 
 private struct Items<T: Decodable>: Decodable { let items: [T] }
 private struct RecurringList: Decodable { let recurring: [RecurringSuggestion] }
@@ -180,7 +180,7 @@ extension APIClient {
     /// The server computes a schedule from the loan's terms in the request, so this looks the loan up first.
     /// `extra` replaces the loan's saved extra payment per period.
     func loanAmortization(id: Int, extra: Double? = nil) async throws -> Amortization {
-        if Fixtures.isEnabled, let data = Fixtures.data(for: "/api/loans/amortization") { return try decode(data) }
+        if let set = fixtures?.set, let data = Fixtures.data(for: "/api/loans/amortization", set: set) { return try decode(data) }
         guard let loan = try await loans().first(where: { $0.id == id }) else {
             throw APIError.server(status: 404, message: "Loan not found")
         }
@@ -391,7 +391,7 @@ extension APIClient {
     /// and OFX rows are bound to one at execute time.
     func importPreview(file: UploadFile, accountId: Int? = nil) async throws -> ImportPreview {
         // A POST answers `{}` in fixture mode; the hand-made preview lets the import sheet show a parsed file.
-        if Fixtures.isEnabled, let data = Fixtures.data(for: "/api/import/preview") { return try decode(data) }
+        if let set = fixtures?.set, let data = Fixtures.data(for: "/api/import/preview", set: set) { return try decode(data) }
         let multipart = Multipart(fields: ["accountId": accountId.map(String.init)], file: file)
         return try decode(await send("POST", "/api/import/preview", body: multipart.body, contentType: multipart.contentType))
     }

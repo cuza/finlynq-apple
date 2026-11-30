@@ -256,25 +256,13 @@ private struct FixPurchaseSheet: View {
         }
     }
 
-    /// Applies the edits to the stored purchase (keeping fields a send in progress may have set) and sends it.
-    /// Stays open with the reason when it can't be sent.
+    /// Sends the purchase with the edits. Stays open with the reason when it can't be sent.
     private func send() async {
-        guard var stored = ApplePayCapture.store.item(purchase.id) else { dismiss(); return }
         isSending = true
         defer { isSending = false }
-        stored.merchant = purchase.merchant
-        stored.amount = purchase.amount
-        stored.accountId = purchase.accountId
-        stored.categoryId = purchase.categoryId
-        ApplePayCapture.store.put(stored)
-        // The account picked here becomes the card's mapping for later purchases.
-        if let accountId = purchase.accountId { ApplePayCapture.store.mappings[purchase.card] = accountId }
-        // A send already in flight (a flush) keeps the sheet in its sending state; then send again with these edits.
-        while ApplePayCapture.isSending(stored.id) { try? await Task.sleep(for: .milliseconds(200)) }
-        guard ApplePayCapture.store.item(stored.id) != nil else { dismiss(); return }
-        if let problem = await ApplePayCapture.send(stored.id) {
+        if let problem = await ApplePayCapture.fix(purchase) {
             purchase.problem = problem
-            error = problem == .notSent ? "Couldn't reach Finlynq. The purchase is saved and sent later." : problem.text
+            error = ApplePayCapture.fixMessage(problem)
         } else {
             dismiss()
         }

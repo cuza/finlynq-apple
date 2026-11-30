@@ -295,7 +295,7 @@ struct KPIRow: View {
         let planned = summary?.plannedSpending ?? 0
         let spent = summary?.spent ?? 0
         let income = summary?.receivedIncome ?? 0
-        let left = planned - spent
+        let left = data.budget?.spendingTotal.remaining ?? 0
         let perDay = HomeModel.perDay(left: left, today: data.today)
         let investments = data.dashboard.balances.filter { $0.isInvestment && !$0.archived }
         let invested = investments.reduce(0) { $0 + $1.convertedBalance }

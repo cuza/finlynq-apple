@@ -15,13 +15,10 @@ struct MacTax: View {
 
     private var currency: String { page.currency(data) }
     private var sales: [RealizedGains.Row] { data.gains?.rows ?? [] }
-    private var long: Double { sales.filter(\.isLong).reduce(0) { $0 + $1.realizedGain } }
-    private var short: Double { sales.filter { !$0.isLong }.reduce(0) { $0 + $1.realizedGain } }
+    private var long: Double { TaxModel.split(sales).long }
+    private var short: Double { TaxModel.split(sales).short }
     /// The accounts the year's sales and dividends came from, for the subtitle and the empty dividends text.
-    private var accounts: [String] {
-        let names = sales.compactMap(\.accountName) + (data.dividends?.rows ?? []).compactMap(\.accountName)
-        return Array(Set(names)).sorted()
-    }
+    private var accounts: [String] { TaxModel.accounts(data) }
 
     var body: some View {
         ScrollView {

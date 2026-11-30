@@ -9,14 +9,16 @@ struct MacBudgetSummary: View {
 
     var body: some View {
         let summary = budget.summary
-        let left = summary.plannedSpending - summary.spent
+        let carried = budget.spendingTotal.carriedIn ?? 0
+        let left = budget.spendingTotal.remaining
         let slices = HomeModel.budgetSlices(budget.spending, limit: 3)
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
                     label(left >= 0 ? "Left to spend" : "Over budget")
                     Spacer()
-                    Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent")
+                    let carriedText = abs(carried) >= 0.5 ? " \u{00B7} \(carried.wholeMoney(currency)) carried in" : ""
+                    Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent\(carriedText)")
                         .foregroundStyle(Theme.secondary)
                 }
                 figure(abs(left).wholeMoney(currency), color: left >= 0 ? Theme.text : Theme.negative)
@@ -111,19 +113,21 @@ struct MacBudgetTable: View {
         VStack(spacing: 0) {
             row(
                 Text("Category"), Text("Budgeted"), Text("Spent"), Text("Left"), Text("Progress"), Text("3-mo average"),
-                progressAlignment: .leading
+                carried: Text("Carried in"), progressAlignment: .leading
             )
             .font(.callout.weight(.medium)).foregroundStyle(Theme.secondary).frame(height: 32)
             Divider()
             ForEach(groups) { group in
                 groupRow(group)
                 Divider()
-                ForEach(group.lines.filter(Self.isShown)) { line in
+                ForEach(group.lines.filter(BudgetModel.isShown)) { line in
                     lineRow(line, group: group)
                     Divider()
                 }
             }
             totalRow
+            BudgetRulesLegend(lines: groups.flatMap(\.lines).filter(BudgetModel.isShown), mac: true, month: month)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
         }
         .font(.body).monospacedDigit()
         .padding(.vertical, 6)
@@ -156,16 +160,20 @@ struct MacBudgetTable: View {
         }
     }
 
-    private static func isShown(_ line: BudgetMonth.Line) -> Bool { (line.budgeted ?? 0) > 0 || line.actual > 0 }
+    private var showsCarried: Bool { BudgetModel.showsCarried(budget) }
 
-    private var groups: [BudgetMonth.Group] { budget.spending.filter { $0.lines.contains(where: Self.isShown) } }
+    /// "+$45" in green, a carried overspend in red, nothing for none.
+    private func carriedText(_ value: Double?) -> Text {
+        guard let value, abs(value) >= 0.5 else { return Text("") }
+        return Text((value > 0 ? "+" : "") + value.wholeMoney(currency)).foregroundStyle(value > 0 ? Theme.positive : Theme.negative)
+    }
+
+    private var groups: [BudgetMonth.Group] { BudgetModel.shownGroups(budget) }
 
     /// Up and down select the line above or below, across groups.
     private func move(upward: Bool) {
-        let keys = groups.flatMap { $0.lines.filter(Self.isShown).map(\.key) }
-        guard !keys.isEmpty else { return }
-        let index = selected.flatMap { keys.firstIndex(of: $0) }
-        select(keys[index.map { upward ? max($0 - 1, 0) : min($0 + 1, keys.count - 1) } ?? 0])
+        let keys = groups.flatMap { $0.lines.filter(BudgetModel.isShown).map(\.key) }
+        if let key = BudgetModel.nextKey(keys, from: selected, upward: upward) { select(key) }
     }
 
     @ViewBuilder
@@ -200,11 +208,12 @@ struct MacBudgetTable: View {
     // swiftlint:disable:next function_parameter_count
     private func row(
         _ name: some View, _ budgeted: some View, _ spent: some View, _ left: some View, _ progress: some View, _ average: some View,
-        progressAlignment: Alignment = .leading
+        carried: Text = Text(""), progressAlignment: Alignment = .leading
     ) -> some View {
         HStack(spacing: 12) {
             name.frame(maxWidth: .infinity, alignment: .leading)
             budgeted.frame(width: Self.columns[0], alignment: .trailing)
+            if showsCarried { carried.frame(width: Self.columns[0], alignment: .trailing) }
             spent.frame(width: Self.columns[1], alignment: .trailing)
             left.frame(width: Self.columns[2], alignment: .trailing)
             progress.frame(width: Self.columns[3], alignment: progressAlignment).padding(.leading, 16)
@@ -225,16 +234,17 @@ struct MacBudgetTable: View {
     }
 
     private func groupRow(_ group: BudgetMonth.Group) -> some View {
-        let budgeted = group.budgeted ?? group.lines.compactMap(\.budgeted).reduce(0, +)
-        let left = budgeted - group.actual
+        let budgeted = BudgetModel.budgeted(group)
+        let left = group.remaining
         return row(
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 2).fill(color(group.name)).frame(width: 9, height: 9)
                 Text(group.name)
             },
             Text(money(budgeted)), Text(group.actual.wholeMoney(currency)), Text(left.wholeMoney(currency)),
-            progress(group.actual, budgeted, color: color(group.name)),
-            Text(money(group.average3 ?? group.lines.compactMap(\.average3).reduce(0, +)))
+            progress(group.actual, budgeted + (group.carriedIn ?? 0), color: color(group.name)),
+            Text(money(BudgetModel.average(group))),
+            carried: carriedText(group.carriedIn)
         )
         .fontWeight(.semibold).foregroundStyle(Theme.text)
         .frame(height: 31)
@@ -242,12 +252,12 @@ struct MacBudgetTable: View {
     }
 
     private func lineRow(_ line: BudgetMonth.Line, group: BudgetMonth.Group) -> some View {
-        let budgeted = line.budgeted ?? 0
-        let left = budgeted - line.actual
+        let budgeted = BudgetModel.barBudget(line)
+        let left = line.remaining
         let status = BudgetModel.lineStatus(spent: line.actual, budget: budgeted)
         let isSelected = line.key == selected
         let barColor: Color = status == .over ? Theme.overBar : status == .warn ? Theme.spendBar : color(group.name)
-        let leftText: Text = if budgeted <= 0 {
+        let leftText: Text = if !line.isBudgeted {
             Text("\u{2013}").foregroundStyle(Theme.secondary)
         } else if status == .over {
             Text("\((-left).wholeMoney(currency)) over").fontWeight(.semibold).foregroundStyle(Theme.negative)
@@ -264,7 +274,8 @@ struct MacBudgetTable: View {
             Text(line.actual.wholeMoney(currency)).foregroundStyle(status == .over ? Theme.negative : Theme.text),
             leftText,
             progress(line.actual, budgeted, color: barColor),
-            Text(money(line.average3)).foregroundStyle(Theme.secondary)
+            Text(money(line.average3)).foregroundStyle(Theme.secondary),
+            carried: carriedText(line.carriedIn)
         )
         .frame(height: 31)
         .background(isSelected ? Theme.accentTint : status == .over ? Theme.negativeTint : .clear)
@@ -297,7 +308,10 @@ struct MacBudgetTable: View {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.accent, lineWidth: 2))
         } else {
-            Text(money(line.budgeted)).foregroundStyle(Theme.text)
+            HStack(spacing: 5) {
+                BudgetRuleMarker(plan: line.plan)
+                Text(money(line.budgeted)).foregroundStyle(Theme.text)
+            }
         }
     }
 
@@ -315,15 +329,11 @@ struct MacBudgetTable: View {
     /// saved amount back in the field.
     private func commit(_ line: BudgetMonth.Line) async {
         guard !saving else { return }
-        let text = draft.trimmingCharacters(in: .whitespaces)
         let amount: Double?
-        if text.isEmpty {
-            guard line.budgeted != nil else { return }
-            amount = nil
-        } else {
-            guard let parsed = BudgetModel.amount(text) else { resetDraft(); return }
-            guard parsed != line.budgeted else { return }
-            amount = parsed
+        switch BudgetModel.cellEdit(draft, budgeted: line.budgeted) {
+        case .keep: return
+        case .reset: resetDraft(); return
+        case let .save(value): amount = value
         }
         saving = true
         let saved = await save(line, amount)
@@ -333,7 +343,7 @@ struct MacBudgetTable: View {
 
     private var totalRow: some View {
         let summary = budget.summary
-        let left = summary.plannedSpending - summary.spent
+        let left = budget.spendingTotal.remaining
         let average = budget.spending.flatMap(\.lines).compactMap(\.average3).reduce(0, +)
         let share = summary.plannedSpending > 0 ? summary.spent / summary.plannedSpending : 0
         let days = footer(left).prefix { $0 != "\u{00B7}" }.trimmingCharacters(in: .whitespaces)
@@ -342,7 +352,8 @@ struct MacBudgetTable: View {
             Text(left.wholeMoney(currency)),
             Text("\(share.formatted(.percent.precision(.fractionLength(0)))) spent \u{00B7} \(days) left")
                 .fontWeight(.regular).foregroundStyle(Theme.secondary),
-            Text(average.wholeMoney(currency))
+            Text(average.wholeMoney(currency)),
+            carried: carriedText(budget.spendingTotal.carriedIn)
         )
         .fontWeight(.bold).foregroundStyle(Theme.text)
         .frame(height: 36)
