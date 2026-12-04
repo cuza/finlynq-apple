@@ -383,7 +383,7 @@ private struct TaxGainsCard: View {
             } else {
                 CategoryBar(segments: [.init(id: "long", label: "Long term", amount: max(long, 0), color: Theme.accent),
                                        .init(id: "short", label: "Short term", amount: max(short, 0), color: Theme.spendBar)],
-                            total: max(long, 0) + max(short, 0), height: 8)
+                            total: max(long, 0) + max(short, 0), height: 8, currency: currency)
                 HStack(alignment: .top) {
                     split("Long term", long, Theme.accent)
                     split("Short term", short, Theme.spendBar)

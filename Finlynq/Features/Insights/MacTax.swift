@@ -40,7 +40,7 @@ struct MacTax: View {
                 Picker("Tax year", selection: page.$year) {
                     ForEach(page.yearOptions, id: \.0) { Text($0.1).tag($0.0) }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Tax year")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Export \(String(page.year)) CSV", systemImage: "square.and.arrow.up") { exporting = page.export(data) }
@@ -106,7 +106,7 @@ struct MacTax: View {
                 } else if !sales.isEmpty {
                     CategoryBar(segments: [.init(id: "long", label: "Long term", amount: max(long, 0), color: Theme.accent),
                                            .init(id: "short", label: "Short term", amount: max(short, 0), color: Theme.spendBar)],
-                                total: max(long, 0) + max(short, 0), height: 8)
+                                total: max(long, 0) + max(short, 0), height: 8, currency: currency)
                     HStack(spacing: 20) { swatch("Long term", long, Theme.accent); swatch("Short term", short, Theme.spendBar) }
                 } else {
                     Text("No sales in \(String(page.year)).").foregroundStyle(Theme.secondary)

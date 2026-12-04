@@ -6,6 +6,7 @@ struct SignInView: View {
     private enum Mode { case signIn, register }
 
     @Environment(Session.self) private var session
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var mode = Mode.signIn
     @State private var server = Session.defaultServer
     @State private var username = ""
@@ -45,6 +46,8 @@ struct SignInView: View {
                     } else {
                         serverRow
                         if mode == .signIn { demo }
+                        // At accessibility sizes the switch scrolls with the form, so it never sits on a field.
+                        if typeSize.isAccessibilitySize { switchMode.padding(.top, 8) }
                     }
                 }
                 .frame(maxWidth: 420)
@@ -54,7 +57,7 @@ struct SignInView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(Theme.page)
-        .safeAreaInset(edge: .bottom) { if !needsCode { switchMode } }
+        .safeAreaInset(edge: .bottom) { if !needsCode && !typeSize.isAccessibilitySize { switchMode.background(Theme.page) } }
         .onSubmit { Task { await submit() } }
         .onAppear {
             server = session.savedServer
@@ -190,7 +193,7 @@ struct SignInView: View {
     }
 
     private var switchMode: some View {
-        HStack(spacing: 4) {
+        AdaptiveStack(spacing: 4) {
             Text(mode == .signIn ? "New to Finlynq?" : "Already have an account?").foregroundStyle(Theme.secondary)
             Button(mode == .signIn ? "Create account" : "Sign in") {
                 mode = mode == .signIn ? .register : .signIn

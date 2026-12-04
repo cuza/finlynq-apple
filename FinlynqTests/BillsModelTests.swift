@@ -123,6 +123,18 @@ struct BillsModelTests {
         #expect(body["status"] == nil && body["notes"] == nil)
     }
 
+    @Test func trackingNeverStartsABillOverdue() throws {
+        let today = APIDate.parse("2026-11-09")!
+        #expect(BillsModel.nextDue("2026-11-07", frequency: "weekly", today: today) == "2026-11-14")
+        #expect(BillsModel.nextDue("2026-09-30", frequency: "monthly", today: today) == "2026-11-30")
+        #expect(BillsModel.nextDue("2026-11-09", frequency: "monthly", today: today) == "2026-11-09", "today is not overdue")
+        #expect(BillsModel.nextDue("2026-12-01", frequency: "monthly", today: today) == "2026-12-01")
+        #expect(BillsModel.nextDue(nil, frequency: "monthly", today: today) == nil)
+        let ttc = RecurringSuggestion(payee: "TTC", avgAmount: -15.5, currency: "USD", avgAmountDisplay: nil, frequency: "weekly",
+                                      count: 8, lastDate: "2026-10-31", nextDate: "2026-11-07", accountId: 4100, categoryId: 8488)
+        #expect(try Self.json(BillsModel.trackInput(ttc, today: today))["nextDate"] as? String == "2026-11-14")
+    }
+
     @Test func pauseAndResumeKeepTheBillAndSetItsStatus() throws {
         let netflix = Self.bill(12, "Netflix", amount: 16.49, display: 22, currency: "CAD", categoryId: 8490, notes: "Family plan")
         let paused = try Self.json(BillsModel.pauseInput(netflix, paused: true))

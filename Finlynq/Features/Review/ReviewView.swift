@@ -211,6 +211,7 @@ private struct ReviewQueueView: View {
                         .disabled(model.isWorking)
                 }
             }
+            .clampWidth()
             .padding(.horizontal, 20)
             .padding(.top, 4)
         }
@@ -220,6 +221,8 @@ private struct ReviewQueueView: View {
                 actions
                 needsChoiceLine
             }
+            // Capped, so at accessibility sizes the bar leaves room for the card it acts on.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
             .background(Theme.page.opacity(0.94))
             .overlay(alignment: .top) { Rectangle().fill(Theme.hairline).frame(height: 1) }
@@ -228,7 +231,7 @@ private struct ReviewQueueView: View {
 
     private func progress(label: Text, trailing: String, filled: Int? = nil) -> some View {
         VStack(spacing: 8) {
-            HStack {
+            AdaptiveStack {
                 label
                 Spacer()
                 Text(trailing)
@@ -417,13 +420,14 @@ private struct ReviewActionButton: View {
 /// "6 more rows, from chequing-nov.csv" with "Add 6 to Review" (iPadReview.dc.html), and the server's reasons for rows a
 /// previous send left behind.
 private struct PendingImportBanner: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: PendingImport
     let isWorking: Bool
     let onSend: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+            AdaptiveStack(spacing: 12) {
                 IconTile(symbol: "doc.text", size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(item.rows) more \(item.rows == 1 ? "row" : "rows")").font(.subheadline.weight(.semibold))
@@ -433,11 +437,11 @@ private struct PendingImportBanner: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Add \(item.rows) to Review", action: onSend)
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(1)
-                    .padding(.horizontal, 14).frame(height: 34)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .padding(.horizontal, 14).padding(.vertical, 4).frame(minHeight: 34)
                     .background(Theme.accentTint, in: Capsule())
                     .buttonStyle(.plain)
-                    .fixedSize()
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
                     .disabled(isWorking)
                     .accessibilityHint("Adds the rows to your bank ledger so you can review them")
             }

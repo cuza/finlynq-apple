@@ -78,7 +78,7 @@ struct ApplePaySetupView: View {
         .frame(maxWidth: 600)
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
         .frame(maxWidth: .infinity)
-        .background(Theme.page.opacity(0.96)).overlay(alignment: .top) { Divider() }
+        .background(Theme.page).overlay(alignment: .top) { Divider() }
     }
 
     /// Orange until the first purchase arrives, then green with the last one.

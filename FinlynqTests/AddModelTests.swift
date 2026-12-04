@@ -294,6 +294,15 @@ import Testing
         let positions = try JSONDecoder().decode([PortfolioOverview.Position].self, from: json)
         #expect(positions.map(\.label) == ["Holding", "VTI", "Gold"])
     }
+
+    @Test @MainActor func aNewEntryStartsOnTheFixturesToday() {
+        // Tests run on the fixture's today, 2026-11-09, not the device date.
+        #expect(APIDate.string(AddModel().date) == APIDate.string(Fixtures.today))
+        let today = APIDate.parse("2026-11-09")!
+        #expect(dayLabel(today, long: false, today: today) == "Today")
+        #expect(dayLabel(APIDate.parse("2026-11-08")!, long: false, today: today) == "Yesterday")
+        #expect(dayLabel(APIDate.parse("2026-11-07")!, long: false, today: today) != "Yesterday")
+    }
 }
 
 // swiftlint:enable force_try

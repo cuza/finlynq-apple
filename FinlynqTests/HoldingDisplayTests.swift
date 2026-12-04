@@ -113,6 +113,38 @@ struct HoldingDisplayTests {
         #expect(display.currency == "INR" && display.price == 34834 && display.value == 870873 && display.dayChange == 842.46)
     }
 
+    @Test func nativeFiguresHaveNativePercents() throws {
+        // The base VTI holding: the server's 29.22% is in rupees, cost converted at the purchase rates.
+        let data = try #require(Fixtures.data(for: "/api/portfolio/overview", set: "1"))
+        let overview = try JSONDecoder().decode(PortfolioOverview.self, from: data)
+        let vti = try #require(overview.byHolding.first { $0.symbol == "VTI" })
+        let figures = WealthModel.figures(vti, display: "INR")
+        #expect(figures.currency == "USD")
+        #expect(abs((figures.unrealizedPct ?? 0) - 32.46) < 0.01, "US$2,272.50 on US$7,000")
+        #expect(abs((figures.totalReturnPct ?? 0) - 32.46) < 0.01)
+        #expect(vti.unrealizedGainPct == 29.22)
+    }
+
+    @Test func aLossInParenthesesKeepsItsMinus() {
+        #expect((-37.6).gainPercent == "\u{2212}" + 37.6.formatted(.number.precision(.fractionLength(1))) + "%")
+        #expect(29.2.gainPercent == 29.2.formatted(.number.precision(.fractionLength(1))) + "%")
+    }
+
+    @Test func heavyHoldingsEachHaveTheirOwnFigures() throws {
+        let data = try #require(Fixtures.data(for: "/api/portfolio/overview", set: "heavy"))
+        let rows = try JSONDecoder().decode(PortfolioOverview.self, from: data).byHolding
+        #expect(Set(rows.compactMap(\.currentPriceDisplay)).count == rows.count)
+        #expect(Set(rows.compactMap(\.unrealizedGainPct)).count > rows.count / 2)
+    }
+
+    @Test func aGroupedPositionNamesItselfOnceAndGainsInTheDisplayCurrency() throws {
+        let json = #"{"id":1,"name":"VTI","symbol":"VTI","assetType":"stock","costBasisDisplay":800,"unrealizedGainDisplay":-200,"#
+            + #""unrealizedGainPct":5}"#
+        let position = try JSONDecoder().decode(PortfolioOverview.Position.self, from: Data(json.utf8))
+        #expect(position.label == "VTI" && position.subtitle == "Stock")
+        #expect(position.displayGainPct == -25)
+    }
+
     @Test func aLotsGainNeedsACostInTheSameCurrency() throws {
         let lots = try JSONDecoder().decode([HoldingLots.Lot].self, from: Data("""
         [{"id":1,"openDate":"2026-05-19","status":"open","qtyOriginal":10,"qtyRemaining":10,"costPerShare":280,"currency":"USD"},

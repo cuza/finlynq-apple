@@ -16,7 +16,7 @@ struct SegmentBar<Value: Hashable>: View {
         Picker(title, selection: $selection) {
             ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
         }
-        .pickerStyle(.segmented).labelsHidden()
+        .pickerStyle(.segmented).labelsHidden().accessibilityLabel(title)
     }
 }
 
@@ -29,7 +29,7 @@ struct FilterChip: View {
     var body: some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                .padding(.horizontal, 13).frame(height: 30)
+                .padding(.horizontal, 13).padding(.vertical, 5).frame(minHeight: 30)
                 .foregroundStyle(active ? Theme.page : Theme.text)
                 .background(active ? Theme.text : Theme.card, in: Capsule())
                 .overlay { if !active { Capsule().strokeBorder(Theme.hairline) } }

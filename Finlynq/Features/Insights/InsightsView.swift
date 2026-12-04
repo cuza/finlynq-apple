@@ -157,11 +157,20 @@ struct InsightsView: View {
         }
     }
 
+    private func rangeChip(_ date: Date) -> some View {
+        AddChip(text: date.formatted(.dateTime.month(.abbreviated).day().year()))
+    }
+
     var customRange: some View {
         Card(padding: 12) {
-            HStack {
-                DatePicker("From", selection: $customStart, in: ...customEnd, displayedComponents: .date)
-                DatePicker("To", selection: $customEnd, in: customStart..., displayedComponents: .date)
+            // "Sep 9, 2026" like the rest of the app; a compact DatePicker shows the region's numeric date, which is
+            // "2026-09-09" in Canada.
+            HStack(spacing: 8) {
+                Text("From").foregroundStyle(Theme.secondary).accessibilityHidden(true)
+                AddDateButton(date: $customStart, title: "From", range: .distantPast ... customEnd) { rangeChip(customStart) }
+                Spacer(minLength: 8)
+                Text("To").foregroundStyle(Theme.secondary).accessibilityHidden(true)
+                AddDateButton(date: $customEnd, title: "To", range: customStart ... .distantFuture) { rangeChip(customEnd) }
             }
             .font(.subheadline)
         }
@@ -289,9 +298,13 @@ struct InsightsIncomeCard: View {
                         BarMark(x: .value("Month", key), y: .value("Amount", point?.income ?? 0), width: .ratio(0.8))
                             .foregroundStyle(Theme.positiveBar.opacity(opacity)).position(by: .value("Kind", "Income"))
                             .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .accessibilityLabel(StatementModel.monthTitle(key))
+                            .accessibilityValue("Income \((point?.income ?? 0).wholeMoney(currency))")
                         BarMark(x: .value("Month", key), y: .value("Amount", point?.expenses ?? 0), width: .ratio(0.8))
                             .foregroundStyle(Theme.spendBar.opacity(opacity)).position(by: .value("Kind", "Spending"))
                             .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .accessibilityLabel(StatementModel.monthTitle(key))
+                            .accessibilityValue("Spending \((point?.expenses ?? 0).wholeMoney(currency))")
                     }
                 }
                 .chartXAxis {
@@ -319,6 +332,7 @@ struct InsightsIncomeCard: View {
                 }
                 .frame(height: axis ? 200 : 110)
                 .accessibilityLabel("Income and spending by month")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 // MacInsights stretches the card to the height of the one beside it, with the legend at the bottom.
                 if !totals { Spacer(minLength: 0) }
                 if axis {

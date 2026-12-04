@@ -46,7 +46,7 @@ private struct PayeeNotePage: View {
                         .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
                 }
             }
-            .font(.system(size: 15))
+            .font(.subheadline)
             .padding(.horizontal, 20).padding(.top, 8)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -76,12 +76,12 @@ struct PayeeNoteRows: View {
             }
             Self.noteRow($model.note)
         }
-        .font(.system(size: 15))
+        .font(.subheadline)
         .modifier(Card())
     }
 
     static func label(_ title: String) -> Text {
-        Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
+        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
     }
 
     static func noteRow(_ note: Binding<String>) -> some View {

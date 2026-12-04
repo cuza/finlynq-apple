@@ -8,9 +8,10 @@ extension Double {
         return formatted(cents ? style : style.precision(.fractionLength(0)))
     }
 
-    /// Short form for chart axes and tiles, e.g. "$12.3K".
+    /// Short form for chart axes and tiles, e.g. "$12.3K". Negatives use U+2212 like every other amount.
     func compactMoney(_ currency: String?) -> String {
-        formatted(.currency(code: currency ?? "USD").notation(.compactName).precision(.significantDigits(1...3)))
+        let text = abs(self).formatted(.currency(code: currency ?? "USD").notation(.compactName).precision(.significantDigits(1...3)))
+        return self < 0 && text.contains(where: { $0.isNumber && $0 != "0" }) ? "\u{2212}" + text : text
     }
 
     /// A total in `currency` over amounts in `sources` (the rows' currencies). The one rule for a converted total next

@@ -109,7 +109,7 @@ struct BudgetMacTests {
         #expect(BudgetModel.perDayText(left: -50, today: today, month: november, currency: "USD")
             == "22 days \u{00B7} \(0.0.wholeMoney("USD"))/day")
         let lastDay = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30))!
-        #expect(BudgetModel.perDayText(left: 40, today: lastDay, month: november, currency: "USD").hasPrefix("1 day \u{00B7}"))
+        #expect(BudgetModel.perDayText(left: 40, today: lastDay, month: november, currency: "USD")?.hasPrefix("1 day \u{00B7}") == true)
     }
 
     @Test func thePopoverAddsCarriedInMoneyToTheRules() throws {

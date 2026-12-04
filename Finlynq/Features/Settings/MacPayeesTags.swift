@@ -25,7 +25,7 @@ struct MacPayeesTagsTab: View {
                 Picker("Show", selection: $kind) {
                     ForEach(NameKind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Show").fixedSize()
                 Spacer()
                 TextField("Search \(kind.many)", text: $query).textFieldStyle(.roundedBorder).frame(width: 200)
             }

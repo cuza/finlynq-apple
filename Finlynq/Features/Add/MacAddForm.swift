@@ -26,7 +26,7 @@ struct MacAddForm: View {
             Picker("Type", selection: $model.kind) {
                 ForEach(AddModel.Kind.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Type").fixedSize()
             .padding(.top, 18).padding(.bottom, 18)
             .accessibilityIdentifier("addKind")
             Group {

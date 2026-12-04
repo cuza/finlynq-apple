@@ -82,7 +82,7 @@ struct ImportSheet: View {
         macForm
         #else
         if editing, let mapping = model.mapping {
-            ImportMappingView(model: model, mapping: mapping, accountName: account?.displayName ?? "this account",
+            ImportMappingView(model: model, mapping: mapping, accountName: account?.displayName ?? "",
                               currency: account?.currency, layout: layout) { columns, remember in
                 withAnimation { editing = false }
                 guard let columns else { return }
@@ -115,6 +115,7 @@ struct ImportSheet: View {
                         if layout == .compact { footer }
                         if let email, layout == .compact { emailCard(email) }
                     }
+                    .clampWidth()
                     .padding(.horizontal, 20).padding(.bottom, 28).padding(.top, 2)
                 }
             }
@@ -174,12 +175,12 @@ struct ImportSheet: View {
             divider
             fileRow
             divider
-            HStack(spacing: 12) {
+            AdaptiveStack(spacing: 12) {
                 (Text("Ending balance ") + Text("(optional)").font(.footnote)).font(.subheadline).foregroundStyle(Theme.secondary)
-                    .lineLimit(1).fixedSize()
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 TextField("Optional", text: $model.endingBalance)
-                    .multilineTextAlignment(.trailing).font(.subheadline.weight(.semibold)).frame(width: 120)
+                    .multilineTextAlignment(.trailing).font(.subheadline.weight(.semibold)).frame(maxWidth: 120)
                     .textFieldStyle(.plain)
                     #if os(iOS)
                     .keyboardType(.decimalPad)
@@ -195,7 +196,7 @@ struct ImportSheet: View {
     var divider: some View { Rectangle().fill(Theme.fill).frame(height: 1) }
 
     private var fileRow: some View {
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             IconTile(symbol: "doc.text", tint: Theme.positive, background: Theme.positiveTint, size: 34)
             VStack(alignment: .leading, spacing: 0) {
                 if let file = model.file {
@@ -280,7 +281,7 @@ extension ImportSheet {
             }
             .frame(height: 32)
             if !model.columns.isEmpty {
-                ReviewFlow(spacing: 6) {
+                FlowLayout(spacing: 6) {
                     ForEach(model.columns, id: \.self) { name in
                         Text(name).font(.footnote.weight(.medium)).foregroundStyle(Theme.text)
                             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -343,7 +344,7 @@ extension ImportSheet {
     }
 
     private func emailCard(_ address: String) -> some View {
-        HStack(spacing: 12) {
+        AdaptiveStack(spacing: 12) {
             Image(systemName: "envelope").font(.system(size: 17)).foregroundStyle(Theme.secondary)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Or forward statements to").font(.footnote).foregroundStyle(Theme.secondary)

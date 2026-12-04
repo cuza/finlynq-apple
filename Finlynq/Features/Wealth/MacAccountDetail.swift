@@ -29,8 +29,10 @@ struct MacAccountDetail: View {
                 table
             }
             .padding(.horizontal, 20).padding(.vertical, 16)
-            Divider()
-            panel.frame(width: 320).background(Theme.toolbar, ignoresSafeAreaEdges: [])
+            // The panel's fill and edge run up under the toolbar, so the bar above it matches the panel.
+            panel.frame(width: 320)
+                .background { Theme.toolbar.ignoresSafeArea() }
+                .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
         }
         .toolbar {
             ToolbarItem(placement: .automatic) { MacSearchField(text: $search, prompt: "Search transactions").padding(.horizontal, 6) }
@@ -263,15 +265,14 @@ struct MacAccountDetail: View {
         }
     }
 
+    /// The same card as the bank check above it.
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).fontWeight(.bold).padding(.bottom, 6)
-            content()
+        Card(padding: 16) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.headline).padding(.bottom, 6)
+                content()
+            }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.cardBorder))
     }
 }
 #endif

@@ -40,7 +40,7 @@ struct HomeModelTests {
             stagedCount: 12, budget: try budget(dining: 368),
             bills: due([try bill("Car loan", day: 15), try bill("Netflix", day: 12), try bill("Hydro", day: 14)]), today: today
         )
-        #expect(items.map(\.route) == [.review, .budget, .bills])
+        #expect(items.map(\.route) == [.review, .category(1), .bills], "a budget warning opens its category")
         #expect(items[0].kind == .review(count: 12))
         #expect(items[0].title == "Transactions to review")
         #expect(items[0].subtitle == "From your imports")
@@ -70,9 +70,9 @@ struct HomeModelTests {
         #expect(HomeModel.attention(stagedCount: 0, budget: nil, bills: [], today: today).isEmpty)
     }
 
-    @Test func monthChangeStartsAtFirstOfMonth() throws {
+    @Test func monthChangeStartsAtTheEndOfLastMonth() throws {
         let series = [("2026-10-30", 100.0), ("2026-11-01", 110), ("2026-11-09", 150)]
-        #expect(HomeModel.monthChange(series.map { NetWorthHistory.Point(date: $0.0, value: $0.1) }, today: today) == 40)
+        #expect(HomeModel.monthChange(series.map { NetWorthHistory.Point(date: $0.0, value: $0.1) }, today: today) == 50)
     }
 
     @Test func reviewSubtitleNamesTheAccount() {

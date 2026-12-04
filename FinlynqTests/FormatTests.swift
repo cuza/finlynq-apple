@@ -29,6 +29,17 @@ import Testing
         #expect(!MoneyText.format(5, currency: "JPY").hasPrefix("+"))
     }
 
+    @Test func aConvertedRowKeepsItsSignOnBothLines() {
+        let lines = RowAmount.lines(-9057.95, currency: "USD", display: "INR", rate: 93.92, signed: false)
+        #expect(lines.main.hasPrefix("\u{2212}"))
+        #expect(lines.native == "\u{2212}" + 9057.95.money("USD"))
+        let income = RowAmount.lines(38.26, currency: "USD", display: "INR", rate: 93.92, signed: true)
+        #expect(income.main.hasPrefix("+") && income.native?.hasPrefix("+") == true)
+        let local = RowAmount.lines(-5, currency: "INR", display: "INR", rate: 1, signed: false)
+        #expect(local.native == nil && local.main.hasPrefix("\u{2212}"))
+        #expect(RowAmount.lines(-5, currency: "USD", display: "INR", rate: nil, signed: false).native == nil, "no rate")
+    }
+
     @Test func aTotalOverOtherCurrenciesIsApproximate() {
         let mixed = 1500.0.total("JPY", over: ["JPY", "USD"])
         #expect(mixed.hasPrefix("\u{2248}"))
@@ -45,6 +56,7 @@ import Testing
         #expect(12_345.0.compactMoney("USD").hasSuffix("12.3K"))
         #expect(1_250_000.0.compactMoney("JPY").hasSuffix("1.25M"))
         #expect(950.0.compactMoney("KWD").hasSuffix("950"))
+        #expect((-1_000_000.0).compactMoney("INR") == "\u{2212}" + 1_000_000.0.compactMoney("INR"), "a true minus, as amounts use")
     }
 
     @Test func percentAndGainColor() {

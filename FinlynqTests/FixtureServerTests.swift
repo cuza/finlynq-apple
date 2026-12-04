@@ -76,4 +76,14 @@ struct FixtureServerTests {
     @Test func aClientWithoutFixturesUsesTheNetwork() {
         #expect(APIClient(baseURL: URL(string: "https://example.test")!).fixtures == nil, "unit tests run without FINLYNQ_FIXTURES")
     }
+
+    @Test func theBankCheckBelongsToItsAccount() async throws {
+        let api = APIClient(baseURL: URL(string: "https://example.test")!, fixtures: FixtureServer(set: "1"))
+        let chequing = try await api.balanceSummary(accountId: 4100)
+        #expect(chequing.status == "balanced" && chequing.bankSideLatest == -9057.95)
+        let balance = try await api.dashboard().balances.first { $0.accountId == 4100 }?.balance
+        #expect(chequing.systemSideLatest == balance, "the check agrees with the account's balance")
+        let savings = try await api.balanceSummary(accountId: 4101)
+        #expect(savings.accountId == 4101 && savings.status == "no_anchor" && savings.latestAnchor == nil)
+    }
 }

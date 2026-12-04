@@ -381,4 +381,24 @@ extension WealthModelTests {
         #expect(WealthModel.cashTitle([try balance(1, "Banks"), try balance(2, "Banks")]) == "Banks")
         #expect(WealthModel.cashTitle([try balance(1, "Banks"), try balance(2, "Property")]) == "Cash")
     }
+
+    @Test func returnBadgesNameThePeriodTheyCover() {
+        #expect(ReturnBadges.periodName("1m") == "Past month")
+        #expect(ReturnBadges.periodName("all") == "All time")
+        #expect(ReturnBadges.returnLabel("6m") == "Return, past 6 months")
+        #expect(ReturnBadges.returnLabel("all") == nil, "All shows the lifetime total return")
+        let spoken = ReturnBadges.accessibilityText(twrr: 0.27, irr: nil, period: "1m")
+        #expect(spoken.hasPrefix("Time-weighted return +27") && spoken.hasSuffix(", past month"))
+    }
+
+    @Test func heavyBalancesAgreeWithInvestmentsAndDebts() async throws {
+        let api = APIClient(baseURL: URL(string: "https://fixtures.invalid")!, fixtures: FixtureServer(set: "heavy"))
+        let balances = try await api.dashboard().balances
+        let split = WealthModel.split(balances)
+        #expect(split.assets > 0 && split.debts < 0)
+        #expect(WealthModel.cash(balances).allSatisfy { $0.balance > 0 }, "cash accounts start from an opening balance")
+        for loan in try await api.loans() where !(balances.first { $0.accountId == loan.accountId }?.archived ?? true) {
+            #expect(balances.first { $0.accountId == loan.accountId }?.balance == -WealthModel.remaining(loan))
+        }
+    }
 }

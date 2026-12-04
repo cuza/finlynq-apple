@@ -17,7 +17,7 @@ struct BudgetModelTests {
             return try JSONDecoder().decode(BudgetMonth.Summary.self, from: Data(json.utf8))
         }
         let none = BudgetModel.leftToPlan(try summary(income: 0))
-        #expect(none.label == "Budgeted" && none.amount == 121_921)
+        #expect(none.label == "Budgets and debts" && none.amount == 121_921)
         let short = BudgetModel.leftToPlan(try summary(income: 100_000))
         #expect(short.label == "Left to plan" && short.amount == -21_921)
     }
@@ -138,5 +138,25 @@ struct BudgetModelTests {
         #expect(BudgetModel.lines(month, filter: .over).map(\.line.name) == ["Snacks"])
         // Left to spend counts the groups' carried-in money: 8,600 planned + 1,200 carried in - 9,136 spent.
         #expect(month.spendingTotal.carriedIn == 1200 && month.spendingTotal.remaining == 664)
+    }
+
+    @Test func theSummaryFiguresAddUp() async throws {
+        // The overlay budget: ₹84,900 budgeted with ₹3,700 carried in, ₹57,089 spent, ₹31,511 left.
+        let api = APIClient(baseURL: URL(string: "https://fixtures.invalid")!, fixtures: FixtureServer(set: "1"))
+        let budget = try await api.budgetMonth("2026-11")
+        let total = budget.spendingTotal
+        #expect(total.available - total.actual == total.remaining)
+        #expect(BudgetModel.spentText(budget, currency: "INR").hasSuffix(" of " + total.available.wholeMoney("INR") + " spent"))
+    }
+
+    @Test func aPastMonthHasNoDaysLeft() {
+        let today = day(2026, 11, 9)
+        #expect(BudgetModel.isPast(day(2026, 10, 1), today: today))
+        #expect(!BudgetModel.isPast(day(2026, 11, 1), today: today))
+        #expect(BudgetModel.perDayText(left: 100, today: today, month: day(2026, 10, 1), currency: "USD") == nil)
+        #expect(BudgetModel.perDayText(left: 100, today: today, month: day(2026, 11, 1), currency: "USD")?.hasPrefix("22 days") == true)
+        #expect(BudgetModel.leftTitle(left: 100, month: day(2026, 10, 1), today: today) == "Left unspent")
+        #expect(BudgetModel.leftTitle(left: 100, month: day(2026, 11, 1), today: today) == "Left to spend")
+        #expect(BudgetModel.leftTitle(left: -1, month: day(2026, 10, 1), today: today) == "Over budget")
     }
 }

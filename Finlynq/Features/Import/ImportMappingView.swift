@@ -5,12 +5,19 @@ import SwiftUI
 /// change. `done` gets the columns to use and whether to save them for the account, or nil for Back.
 struct ImportMappingView: View {
     let model: ImportModel
+    /// Empty when the import has no account yet.
     let accountName: String
     let currency: String?
     let layout: LayoutWidth
     let done: (ImportColumns?, Bool) -> Void
     @State private var draft: ImportColumns
     @State private var remember = true
+
+    /// "Use for every Chequing import", or "Use for every import to this account" without a name.
+    static func rememberText(accountName: String, wide: Bool) -> String {
+        let lead = wide ? "Use these columns for every" : "Use for every"
+        return accountName.isEmpty ? "\(lead) import to this account" : "\(lead) \(accountName) import"
+    }
 
     init(model: ImportModel, mapping: ImportColumns, accountName: String, currency: String?, layout: LayoutWidth,
          done: @escaping (ImportColumns?, Bool) -> Void) {
@@ -211,7 +218,7 @@ struct ImportMappingView: View {
             HStack(spacing: 8) {
                 Image(systemName: remember ? "checkmark.square.fill" : "square").font(.system(size: 20))
                     .foregroundStyle(remember ? Theme.accent : Theme.secondary)
-                Text(layout == .wide ? "Use these columns for every \(accountName) import" : "Use for every \(accountName) import")
+                Text(Self.rememberText(accountName: accountName, wide: layout == .wide))
                     .font(.subheadline).foregroundStyle(Theme.text)
             }
         }

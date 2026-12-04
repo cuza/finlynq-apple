@@ -26,7 +26,7 @@ struct ActivityView: View {
         if showsCalendar { store.showsCalendar = true }
         if let search { store.search = search }
         if let categoryId { store.categoryId = categoryId }
-        if let month { store.month = month }
+        if let month { store.monthFilter = month }
         if uncategorizedOnly { store.uncategorizedOnly = true }
         _store = State(initialValue: store)
     }
@@ -204,7 +204,7 @@ struct ActivityView: View {
                         // The portrait and Duo boards total each day.
                         let net = ActivityModel.monthTotals(group.rows, rates: store.rates).net
                         if width == .medium && net != 0 {
-                            Text(MoneyText.format(net, currency: session.currency, signed: true)).monospacedDigit()
+                            Text(net.total(session.currency, over: group.rows.map(\.currency), signed: true)).monospacedDigit()
                         }
                     }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
@@ -284,30 +284,6 @@ struct ActivityRow: View {
     }
 }
 
-/// Grey rounded search field from the designs, always visible above the list.
-struct SearchField: View {
-    @Binding var text: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).accessibilityHidden(true)
-            TextField("Search payee, note, tag or amount", text: $text)
-                .foregroundStyle(Theme.text)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("activitySearch")
-            if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("Clear search")
-            }
-        }
-        .foregroundStyle(Theme.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
 /// Month, account, category and uncategorized chips (iPhone and iPad). The month chip is always dark; the
 /// others turn dark while their filter is on.
 struct ActivityFilters: View {
@@ -318,10 +294,12 @@ struct ActivityFilters: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Menu {
-                    Picker("Month", selection: $store.month) {
-                        ForEach(ActivityStore.recentMonths(), id: \.self) { Text($0.formatted(.dateTime.month(.wide).year())).tag($0) }
+                    Picker("Month", selection: $store.monthFilter) {
+                        if !store.search.isEmpty { Text("Past year").tag(Date?.none) }
+                        ForEach(ActivityStore.recentMonths(), id: \.self) { Text(ActivityStore.monthName($0)).tag(Date?.some($0)) }
                     }
-                } label: { chip(store.month.formatted(.dateTime.month(.wide)), active: true) }
+                } label: { chip(store.monthTitle, active: true) }
+                .plainMenu()
                 Menu {
                     Picker("Account", selection: $store.accountId) {
                         Text("All accounts").tag(Int?.none)
@@ -330,6 +308,7 @@ struct ActivityFilters: View {
                 } label: {
                     chip(session.accounts.first { $0.id == store.accountId }?.displayName ?? "Account", active: store.accountId != nil)
                 }
+                .plainMenu()
                 Menu {
                     Picker("Category", selection: $store.categoryId) {
                         Text("All categories").tag(Int?.none)
@@ -338,12 +317,11 @@ struct ActivityFilters: View {
                 } label: {
                     chip(session.categories.first { $0.id == store.categoryId }?.displayName ?? "Category", active: store.categoryId != nil)
                 }
+                .plainMenu()
                 Button { store.uncategorizedOnly.toggle() } label: { chip("Uncategorized", active: store.uncategorizedOnly) }
                     .accessibilityAddTraits(store.uncategorizedOnly ? .isSelected : [])
             }
             .buttonStyle(.plain)
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
         }
     }
 
@@ -364,9 +342,9 @@ struct ReviewBar: View {
 
     var body: some View {
         NavigationLink(value: AppRoute.review) {
-            HStack(spacing: 12) {
+            AdaptiveStack(spacing: 12) {
                 Text("\(count)").font(.subheadline.weight(.bold)).monospacedDigit()
-                    .frame(width: 36, height: 36).background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                    .frame(minWidth: 36, minHeight: 36).background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("To review").font(.subheadline.weight(.semibold))
                     Text(account.map { "Imported from \($0)" } ?? "From your imports").font(.footnote).foregroundStyle(.white.opacity(0.85))

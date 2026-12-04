@@ -62,16 +62,35 @@ nonisolated enum BudgetModel {
     /// as overspending on any month, so it shows what is budgeted instead. The amount is negative only when planned
     /// income exists and the budgets pass it.
     static func leftToPlan(_ summary: BudgetMonth.Summary) -> (label: String, amount: Double) {
-        guard summary.plannedIncome > 0 else { return ("Budgeted", summary.plannedSpending + summary.plannedDebt) }
+        guard summary.plannedIncome > 0 else { return ("Budgets and debts", summary.plannedSpending + summary.plannedDebt) }
         return ("Left to plan", summary.leftToPlan)
+    }
+
+    /// "₹57,089 of ₹88,600 spent": spent against this month's budgets plus the money carried in, the same total "Left to
+    /// spend" is worked out from, so the two figures add up.
+    static func spentText(_ budget: BudgetMonth, currency: String) -> String {
+        "\(budget.summary.spent.wholeMoney(currency)) of \(budget.spendingTotal.available.wholeMoney(currency)) spent"
+    }
+
+    /// `month` ended before `today`.
+    static func isPast(_ month: Date, today: Date) -> Bool {
+        guard let interval = calendar.dateInterval(of: .month, for: month) else { return false }
+        return calendar.startOfDay(for: today) >= interval.end
+    }
+
+    /// The summary's title: what is left to spend, what went unspent in a past month, or how far it went over.
+    static func leftTitle(left: Double, month: Date, today: Date) -> String {
+        left < 0 ? "Over budget" : isPast(month, today: today) ? "Left unspent" : "Left to spend"
     }
 
     /// `YYYY-MM` for a date.
     static func monthKey(_ date: Date) -> String { String(APIDate.string(date).prefix(7)) }
 
     /// "22 days · $41/day": the days left in `month` and what can be spent each.
-    static func perDayText(left: Double, today: Date, month: Date, currency: String) -> String {
+    /// Nil for a month that has ended.
+    static func perDayText(left: Double, today: Date, month: Date, currency: String) -> String? {
         let days = daysRemaining(today: today, month: month)
+        guard days > 0 else { return nil }
         let amount = leftPerDay(left: left, today: today, month: month)
         return "\(days) \(days == 1 ? "day" : "days") \u{00B7} \(amount.wholeMoney(currency))/day"
     }

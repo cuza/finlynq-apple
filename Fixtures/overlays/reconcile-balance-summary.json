@@ -5,12 +5,12 @@
   "currency": "USD",
   "latestAnchor": {
    "date": "2026-11-08",
-   "balance": 9200.85,
+   "balance": -9057.95,
    "source": "upload_form",
    "currency": "USD"
   },
-  "bankSideLatest": 9200.85,
-  "systemSideLatest": 9200.85,
+  "bankSideLatest": -9057.95,
+  "systemSideLatest": -9057.95,
   "delta": 0,
   "status": "balanced"
  }

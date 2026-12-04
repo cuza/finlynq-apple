@@ -9,6 +9,7 @@ struct TransactionDetailView: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @Environment(\.layoutWidth) private var width
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let transaction: Transaction
     let layout: Layout
@@ -280,10 +281,14 @@ struct TransactionDetailView: View {
 
     private var accountText: String { session.accounts.first { $0.id == editor.accountId }?.displayName ?? transaction.account }
 
+    /// The label sits in a column beside the value; at accessibility sizes it goes above it, so words never split.
     private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 10) {
-            Text(label).foregroundStyle(Theme.secondary).frame(width: labelWidth, alignment: .leading)
-            HStack(spacing: 8) { content() }.fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
+            AdaptiveStack(spacing: 10) {
+                Text(label).foregroundStyle(Theme.secondary)
+                    .frame(width: typeSize.isAccessibilitySize ? nil : labelWidth, alignment: .leading)
+                HStack(spacing: 8) { content() }.fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if !compact {
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.secondary.opacity(0.6)).accessibilityHidden(true)

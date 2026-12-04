@@ -110,16 +110,22 @@ private struct TimeSeriesPlot: View, Equatable {
         let interpolation: InterpolationMethod = style.smooth ? .monotone : .linear
         return Chart {
             ForEach(points) { point in
+                // The fill repeats the line, so VoiceOver reads the line only ("Floor to Value" meant nothing).
                 AreaMark(x: .value("Date", point.day), yStart: .value("Floor", scale.lower), yEnd: .value("Value", point.value))
                     .foregroundStyle(color.opacity(style.fillOpacity)).interpolationMethod(interpolation)
+                    .accessibilityHidden(true)
                 LineMark(x: .value("Date", point.day), y: .value("Value", point.value), series: .value("Line", "value"))
                     .foregroundStyle(color).interpolationMethod(interpolation)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .accessibilityLabel(point.day.formatted(date: .abbreviated, time: .omitted))
+                    .accessibilityValue(point.value.wholeMoney(style.currency))
             }
             ForEach(costs) { point in
                 LineMark(x: .value("Date", point.day), y: .value("Cost", point.value), series: .value("Line", "cost"))
                     .foregroundStyle(Theme.secondary.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
                     .interpolationMethod(.stepEnd)
+                    .accessibilityLabel(point.day.formatted(date: .abbreviated, time: .omitted))
+                    .accessibilityValue("Cost basis \(point.value.wholeMoney(style.currency))")
             }
             ForEach(dashed) { point in
                 LineMark(x: .value("Date", point.day), y: .value("Compare", point.value), series: .value("Line", "dashed"))
@@ -161,6 +167,9 @@ private struct TimeSeriesPlot: View, Equatable {
             }
         }
         .accessibilityChartDescriptor(descriptor)
+        // Axis labels stop growing at the largest standard size: at accessibility sizes they overlapped each other
+        // ("MayJul"). VoiceOver reads the values through the descriptor.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     @AxisContentBuilder
@@ -245,7 +254,7 @@ extension TimeSeriesChart {
 }
 
 /// Lets VoiceOver read the series point by point and play it as an audio graph.
-private struct TimeSeriesDescriptor: AXChartDescriptorRepresentable {
+struct TimeSeriesDescriptor: AXChartDescriptorRepresentable {
     let points: [ValuePoint]
     let currency: String?
 
@@ -263,6 +272,13 @@ private struct TimeSeriesDescriptor: AXChartDescriptorRepresentable {
         let series = AXDataSeriesDescriptor(name: "Value", isContinuous: true, dataPoints: points.map {
             AXDataPoint(x: $0.day.timeIntervalSince1970, y: $0.value)
         })
-        return AXChartDescriptor(title: nil, summary: nil, xAxis: xAxis, yAxis: yAxis, additionalAxes: [], series: [series])
+        return AXChartDescriptor(title: nil, summary: Self.summary(values, currency: currency), xAxis: xAxis, yAxis: yAxis,
+                                 additionalAxes: [], series: [series])
+    }
+
+    /// "From −₹3,500,991 to ₹127,925, now −₹168,326", so VoiceOver's overview names the currency.
+    static func summary(_ values: [Double], currency: String?) -> String? {
+        guard let low = values.min(), let high = values.max(), let last = values.last else { return nil }
+        return "From \(low.wholeMoney(currency)) to \(high.wholeMoney(currency)), now \(last.wholeMoney(currency))"
     }
 }

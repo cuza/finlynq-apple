@@ -129,11 +129,14 @@ struct InvestmentsView: View {
                 marketValueCard(data, overview)
                 ReturnsCard(summary: overview.summary, currency: overview.displayCurrency, layout: layout)
                 allocationCard(overview)
-                HStack {
+                AdaptiveStack {
                     Text("Holdings \u{00B7} \(overview.byHolding.count)").font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.secondary)
                     Spacer()
-                    Toggle("Group by account", isOn: $groupByAccount).font(.subheadline.weight(.medium)).fixedSize()
+                    // The label may wrap at accessibility sizes, rather than push the switch off the screen.
+                    Toggle(isOn: $groupByAccount) { Text("Group by account").fixedSize(horizontal: false, vertical: true) }
+                        .font(.subheadline.weight(.medium))
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false).singleSwitch()
                 }
                 .padding(.horizontal, 4).padding(.top, 6)
                 HoldingsList(overview: overview, layout: layout, groupByAccount: $groupByAccount, selected: $selected)
@@ -148,7 +151,7 @@ struct InvestmentsView: View {
         let currency = overview.displayCurrency
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
+                AdaptiveStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Market value").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
                         Text(summary.totalValueDisplay.wholeMoney(currency))
@@ -158,7 +161,7 @@ struct InvestmentsView: View {
                             .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(summary.dayChangeDisplay.gainColor)
                     }
                     Spacer(minLength: 8)
-                    ReturnBadges(performance: data.performance)
+                    ReturnBadges(performance: data.performance, period: period)
                 }
                 performanceChart(data, height: layout == .phone ? 150 : 110)
                 if layout == .phone {
@@ -407,10 +410,13 @@ extension InvestmentsView {
                     .font(.system(size: 36, weight: .bold)).monospacedDigit()
                     .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { todayLine(summary, currency: currency); ReturnBadges(performance: data.performance, inRow: true) }
+                    HStack(spacing: 10) {
+                        todayLine(summary, currency: currency)
+                        ReturnBadges(performance: data.performance, period: period, inRow: true)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         todayLine(summary, currency: currency)
-                        ReturnBadges(performance: data.performance, inRow: true)
+                        ReturnBadges(performance: data.performance, period: period, inRow: true)
                     }
                 }
                 performanceChart(data, height: 130).padding(.top, 6)

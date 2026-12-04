@@ -205,7 +205,25 @@ struct HomeSpotlightTests {
         struct List: Decodable { let items: [SpotlightItem] }
         let server = try JSONDecoder().decode(List.self, from: data).items
         let items = merge([local("Review")], server, bills: [bill("s753")])
-        #expect(items.map(\.title).prefix(3) == ["Trip to Japan due in 6 days", "Review", "Shopping is up 131%"])
-        #expect(items.count == 8, "overspent Fuel and Netflix, already in this week's bills, are left out")
+        #expect(items.map(\.title).prefix(3) == ["Trip to Japan due in 112 days", "Review", "Dining is up 19%"])
+        #expect(items.count == 7, "overspent Fuel and Netflix, already in this week's bills, are left out")
+    }
+
+    /// The hand-made spotlight items say what the other fixtures show on the pages they open.
+    @Test func theFixtureAgreesWithThePagesItOpens() async throws {
+        let api = APIClient(baseURL: URL(string: "https://fixtures.invalid")!, fixtures: FixtureServer(set: "1"))
+        let server = try await api.spotlight()
+        let trip = try #require(try await api.goals().first { $0.id == 714 })
+        let goalItem = try #require(server.first { $0.id == "goal-deadline-714" })
+        let remaining = (trip.targetAmountDisplay ?? 0) - (trip.currentAmountDisplay ?? 0)
+        #expect(abs((goalItem.amount ?? 0) - remaining) < 0.01)
+        let november = try await api.transactions(.init(startDate: "2026-11-01", endDate: "2026-11-30", limit: 100)).data
+        let uncategorized = november.filter { $0.categoryId == nil }.count
+        #expect(server.first { $0.type == "uncategorized" }?.title.hasPrefix("\(uncategorized) ") == true)
+        let bills = try await api.subscriptions()
+        for renewal in server where renewal.type == "subscription_renewal" {
+            let id = Int(renewal.id.dropFirst("sub-renewal-".count))
+            #expect(bills.first { $0.id == id }?.displayAmount == renewal.amount, "\(renewal.id)")
+        }
     }
 }

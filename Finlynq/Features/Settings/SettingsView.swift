@@ -54,9 +54,12 @@ struct SettingsView: View {
                     .frame(width: 56, height: 56).background(Theme.accent, in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name).font(.body.weight(.bold)).foregroundStyle(Theme.text)
-                    if let email = info?.email ?? info?.username { Text(email).font(.footnote).foregroundStyle(Theme.secondary) }
+                    // An address is one word: it shrinks to fit rather than breaking mid-word.
+                    if let email = info?.email ?? info?.username {
+                        Text(email).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.4)
+                    }
                     Label(session.api.baseURL.host() ?? session.savedServer, systemImage: "server.rack")
-                        .labelStyle(TightLabel())
+                        .labelStyle(TightLabel()).lineLimit(1).minimumScaleFactor(0.4)
                         .font(.footnote).foregroundStyle(Theme.secondary).padding(.top, 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,7 +151,7 @@ struct SettingsView: View {
         SettingsSection("Security", footer: "Finlynq asks for \(Biometrics.name) or your password to open again.") {
             HStack(spacing: 12) {
                 SettingsTile(Biometrics.symbol, tint: Theme.positive, tile: Theme.positiveTint)
-                Toggle("\(Biometrics.name) unlock", isOn: $requireBiometrics)
+                Toggle("\(Biometrics.name) unlock", isOn: $requireBiometrics).singleSwitch()
                     .font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
                     .tint(Theme.positiveBar)
             }
@@ -353,12 +356,15 @@ struct SettingsRow: View {
     var body: some View {
         HStack(spacing: 12) {
             SettingsTile(symbol, tint: tint, tile: tile)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                if let subtitle { Text(subtitle).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1) }
+            // The value goes under the title at accessibility sizes, so the title keeps whole words.
+            AdaptiveStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                    if let subtitle { Text(subtitle).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let value { Text(value).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let value { Text(value).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1) }
             SettingsChevron()
         }
         .padding(.vertical, 9)

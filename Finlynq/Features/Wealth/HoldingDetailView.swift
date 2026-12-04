@@ -243,6 +243,7 @@ struct HoldingPane: View {
         let value = figures.value, avg = figures.avgCost
         let size: CGFloat = layout == .page ? 19 : 15
         let accounts = WealthModel.heldIn(positions)
+        let withDividends = ", with dividends"
         return VStack(alignment: .leading, spacing: 12) {
             if layout != .inspector { Text("Your position").font(.headline).foregroundStyle(Theme.text) }
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: layout == .page ? 16 : 10) {
@@ -254,7 +255,7 @@ struct HoldingPane: View {
                 let unrealizedFigure = Figure(
                     label: layout == .inspector ? "Unrealized" : "Unrealized gain",
                     value: MoneyText.format(unrealized, currency: currency, signed: true), color: unrealized.gainColor,
-                    detail: holding.unrealizedGainPct?.signedPercent, size: size
+                    detail: figures.unrealizedPct?.signedPercent, size: size
                 )
                 let share = (holding.pctOfPortfolio ?? 0).formatted(.number.precision(.fractionLength(0...1))) + "%"
                 let ofPortfolio = Figure(label: "Of portfolio", value: share, size: size)
@@ -265,7 +266,8 @@ struct HoldingPane: View {
                 )
                 let totalFigure = Figure(
                     label: "Total return", value: MoneyText.format(total, currency: currency, signed: true), color: total.gainColor,
-                    detail: holding.totalReturnPct.map { $0.signedPercent + (layout == .inspector ? "" : ", with dividends") }, size: size
+                    detail: figures.totalReturnPct.map { $0.signedPercent + (layout == .inspector || dividends == 0 ? "" : withDividends) },
+                    size: size
                 )
                 if layout == .pane || (layout == .page && width != .compact) {
                     // iPadPHolding.dc.html pairs value with share, the two gains, and dividends with the account; the

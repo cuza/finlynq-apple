@@ -12,11 +12,14 @@ struct CategoryBar: View {
     let segments: [Segment]
     let total: Double
     var height: CGFloat = 10
+    /// The amounts' currency, so VoiceOver reads "Housing ₹15,061" and not a bare number.
+    var currency: String?
 
-    init(segments: [Segment], total: Double, height: CGFloat = 10) {
+    init(segments: [Segment], total: Double, height: CGFloat = 10, currency: String? = nil) {
         self.segments = segments
         self.total = total
         self.height = height
+        self.currency = currency
     }
 
     var body: some View {
@@ -33,7 +36,12 @@ struct CategoryBar: View {
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(segments.map { "\($0.label) \($0.amount.formatted())" }.joined(separator: ", "))
+        .accessibilityLabel(Self.spoken(segments, currency: currency))
+    }
+
+    /// "Housing ₹15,061, Food ₹27,220" in whole units, or bare numbers without a currency.
+    static func spoken(_ segments: [Segment], currency: String?) -> String {
+        segments.map { "\($0.label) \(currency.map($0.amount.wholeMoney) ?? $0.amount.formatted())" }.joined(separator: ", ")
     }
 
     /// Each amount as a share of `total`. Negatives count as 0. When the amounts add up to more than

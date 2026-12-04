@@ -5,6 +5,7 @@ import SwiftUI
 struct MacBudgetSummary: View {
     let budget: BudgetMonth
     let currency: String
+    let month: Date
     let perDay: (Double) -> String
 
     var body: some View {
@@ -15,10 +16,10 @@ struct MacBudgetSummary: View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    label(left >= 0 ? "Left to spend" : "Over budget")
+                    label(BudgetModel.leftTitle(left: left, month: month, today: Fixtures.today))
                     Spacer()
-                    let carriedText = abs(carried) >= 0.5 ? " \u{00B7} \(carried.wholeMoney(currency)) carried in" : ""
-                    Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent\(carriedText)")
+                    let carriedText = abs(carried) >= 0.5 ? ", with \(carried.wholeMoney(currency)) carried in" : ""
+                    Text(BudgetModel.spentText(budget, currency: currency) + carriedText)
                         .foregroundStyle(Theme.secondary)
                 }
                 figure(abs(left).wholeMoney(currency), color: left >= 0 ? Theme.text : Theme.negative)
@@ -27,7 +28,7 @@ struct MacBudgetSummary: View {
                         .init(id: slice.id, label: slice.name, amount: slice.spent,
                               color: slice.isOther ? BudgetView.otherColor : Theme.categoryPalette[index])
                     },
-                    total: summary.plannedSpending, height: 8
+                    total: budget.spendingTotal.available, height: 8, currency: currency
                 )
                 HStack(spacing: 12) {
                     ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
@@ -227,7 +228,7 @@ struct MacBudgetTable: View {
 
     private func progress(_ spent: Double, _ budget: Double, color: Color) -> some View {
         HStack(spacing: 8) {
-            ProgressLine(value: budget > 0 ? spent / budget : 0, color: color, height: 6).frame(width: 120)
+            ProgressLine(value: budget > 0 ? spent / budget : 0, color: color, height: 6, meaning: "used").frame(width: 120)
             Text(budget > 0 ? (spent / budget).formatted(.percent.precision(.fractionLength(0))) : "")
                 .font(.callout.weight(.medium)).foregroundStyle(color == Theme.overBar ? Theme.negative : Theme.secondary)
         }

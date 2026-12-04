@@ -1,32 +1,5 @@
 import SwiftUI
 
-/// TWRR as a green pill and MWRR as grey text, top right of the market value card.
-/// In a row after today's change, MWRR is a grey pill (iPadPInvestments.dc.html).
-struct ReturnBadges: View {
-    let performance: PortfolioPerformance?
-    var inRow = false
-
-    var body: some View {
-        let layout = inRow ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .trailing, spacing: 6))
-        layout {
-            if let twrr = performance?.twrr?.period {
-                Chip(text: "TWRR " + (twrr * 100).signedPercent, tint: Theme.positive, background: Theme.positiveTint)
-                    .help("Time-weighted return for the period")
-            }
-            if let mwrr = performance?.mwrr, mwrr.converged == true, let irr = mwrr.irr {
-                if inRow {
-                    Chip(text: "MWRR " + (irr * 100).signedPercent, tint: Theme.secondary, background: Theme.fill)
-                        .help("Money-weighted return (XIRR)")
-                } else {
-                    Text("MWRR " + (irr * 100).signedPercent).font(.footnote.weight(.medium)).monospacedDigit()
-                        .foregroundStyle(Theme.secondary)
-                        .help("Money-weighted return (XIRR)")
-                }
-            }
-        }
-    }
-}
-
 /// "— Value  - - - Cost basis $154,000" under or beside the performance chart, in the display currency.
 struct PerformanceLegend: View {
     let summary: PortfolioOverview.Summary
@@ -36,7 +9,7 @@ struct PerformanceLegend: View {
     var showsValue = false
 
     var body: some View {
-        HStack(spacing: 16) {
+        FlowLayout(spacing: 16) {
             HStack(spacing: 6) {
                 Capsule().fill(Theme.invest).frame(width: 16, height: 3)
                 Text(showsValue ? "Value " + summary.totalValueDisplay.wholeMoney(currency) : "Value")
@@ -57,6 +30,7 @@ struct ReturnsCard: View {
     let summary: PortfolioOverview.Summary
     let currency: String
     let layout: HomeLayout
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private struct Item {
         let label: String
@@ -76,7 +50,9 @@ struct ReturnsCard: View {
                 detail: cost > 0 ? "\(summary.totalReturnPct.signedPercent) on cost" : " ")
         ]
         Card(padding: 16) {
-            if layout == .phone {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 16) { ForEach(Array(items.enumerated()), id: \.offset) { figure($0.element) } }
+            } else if layout == .phone {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 16) {
                     GridRow { figure(items[0]); figure(items[1]) }
                     GridRow { figure(items[2]); figure(items[3]) }
@@ -150,7 +126,8 @@ struct HoldingsList: View {
 
     var body: some View {
         let rows = groupByAccount ? groupedRows : pooledRows
-        if asRows {
+        // The table's columns don't fit at accessibility sizes; the list stacks each row's figures.
+        if asRows || typeSize.isAccessibilitySize {
             listCard(rows)
         } else {
             table(rows)
@@ -195,20 +172,22 @@ struct HoldingsList: View {
         }
     }
 
+    /// Each account's positions, largest first, with the gain in the display currency like the pooled rows.
     private var groupedRows: [Row] {
         let positions = Dictionary(grouping: overview.holdings ?? [], by: { $0.accountName?.readable ?? "Other" })
         return positions.keys.sorted().flatMap { account in
-            (positions[account] ?? []).enumerated().map { index, position in
-                Row(
-                    id: "\(account)|\(position.id)", type: position.assetType ?? "stock", symbol: position.symbol ?? position.label,
-                    key: nil, title: position.label,
-                    subtitle: position.name?.readable ?? position.assetType?.capitalized ?? "",
-                    shares: position.quantity.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? "",
-                    price: "", value: (position.marketValueDisplay ?? 0).wholeMoney(currency),
-                    exactValue: (position.marketValueDisplay ?? 0).money(currency), day: position.changePct, gain: nil,
-                    gainPct: position.unrealizedGainPct, share: "", section: index == 0 ? account : nil
-                )
-            }
+            (positions[account] ?? []).sorted { ($0.marketValueDisplay ?? 0) > ($1.marketValueDisplay ?? 0) }
+                .enumerated().map { index, position in
+                    Row(
+                        id: "\(account)|\(position.id)", type: position.assetType ?? "stock", symbol: position.symbol ?? position.label,
+                        key: nil, title: position.label, subtitle: position.subtitle,
+                        shares: position.quantity.map { $0.formatted(.number.precision(.fractionLength(0...4))) } ?? "",
+                        price: "", value: (position.marketValueDisplay ?? 0).wholeMoney(currency),
+                        exactValue: (position.marketValueDisplay ?? 0).money(currency), day: position.changePct,
+                        gain: position.unrealizedGainDisplay, gainPct: position.displayGainPct, share: "",
+                        section: index == 0 ? account : nil
+                    )
+                }
         }
     }
 
@@ -251,7 +230,7 @@ struct HoldingsList: View {
             HStack {
                 Text("Holdings \u{00B7} \(overview.byHolding.count)").font(.headline)
                 Spacer()
-                Toggle("Group by account", isOn: $groupByAccount).font(.subheadline).fixedSize()
+                Toggle("Group by account", isOn: $groupByAccount).font(.subheadline).fixedSize().singleSwitch()
             }
             let bar = AllocationBar(segments: slices.map { ($0.share, WealthColors.forType($0.id)) }, height: 8)
             let legend = ForEach(slices) { slice in
@@ -275,7 +254,8 @@ struct HoldingsList: View {
         let gains = showsGain(rows, typeSize)
         return Card(padding: 0) {
             VStack(spacing: 0) {
-                summary
+                // The phone shows its own title and allocation above the card, also when large text picks this list.
+                if asRows { summary }
                 Group {
                     if gains {
                         listHeader("Holding \u{00B7} shares \u{00B7} of portfolio", "Value \u{00B7} today \u{00B7} gain")
@@ -303,14 +283,14 @@ struct HoldingsList: View {
     private func trailing(_ row: Row, gain: Bool) -> Text {
         let day = Text(row.day.map(\.signedPercent) ?? "0.0%").foregroundStyle((row.day ?? 0).gainColor)
         guard gain, let total = row.gain else { return day }
-        let percent = row.gainPct.map { " (" + abs($0).formatted(.number.precision(.fractionLength(1))) + "%)" } ?? ""
+        let percent = row.gainPct.map { " (\($0.gainPercent))" } ?? ""
         return Text("\(day) \u{00B7} \(Text(total.signedWhole(currency) + percent).foregroundStyle(total.gainColor))")
     }
 
     private func trailingText(_ row: Row) -> String {
         let day = row.day.map(\.signedPercent) ?? "0.0%"
         guard let total = row.gain else { return day }
-        let percent = row.gainPct.map { " (" + abs($0).formatted(.number.precision(.fractionLength(1))) + "%)" } ?? ""
+        let percent = row.gainPct.map { " (\($0.gainPercent))" } ?? ""
         return "\(day) \u{00B7} \(total.signedWhole(currency))\(percent)"
     }
 
@@ -343,25 +323,38 @@ struct HoldingsList: View {
         let quantity = row.type == "crypto" || row.shares.isEmpty ? row.shares : "\(row.shares) shares"
         let held = row.type == "cash" ? row.exactValue : row.price.isEmpty ? quantity : "\(quantity) at \(row.price)"
         let detail = [held, row.share].filter { !$0.isEmpty }
+        let large = typeSize.isAccessibilitySize
         return HStack(spacing: 12) {
             IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(Text(row.title).font(.body.weight(.semibold)).foregroundStyle(Theme.text)) \(Text(row.subtitle).font(.footnote))")
-                    .foregroundStyle(Theme.secondary).lineLimit(1)
-                Text(detail.joined(separator: " \u{00B7} ")).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2)
+            AdaptiveStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    let title = Text(row.title).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    Text("\(title) \(Text(row.subtitle).font(.footnote))").foregroundStyle(Theme.secondary).lineLimit(1)
+                    Text(detail.joined(separator: " \u{00B7} ")).font(.footnote).foregroundStyle(Theme.secondary)
+                        .lineLimit(large ? 3 : 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Under the name at accessibility sizes, where the figures may wrap but never split mid-number.
+                VStack(alignment: large ? .leading : .trailing, spacing: 2) {
+                    Text(row.exactValue).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                    trailing(row, gain: gain).font(.footnote.weight(.semibold))
+                }
+                .monospacedDigit().amountFit()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(row.exactValue).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                trailing(row, gain: gain).font(.footnote.weight(.semibold))
-            }
-            .monospacedDigit().lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(selected ? Theme.accentTint : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken(row))
+    }
+
+    /// "VTI, ₹870,873, today +2.5%, gain +29.2%", naming each percent.
+    private func spoken(_ row: Row) -> String {
+        let gain = row.gainPct.map { "gain " + $0.signedPercent }
+        let total = row.gain.map { "gain " + $0.signedWhole(currency) + (row.gainPct.map { ", " + $0.signedPercent } ?? "") }
+        return [row.title, row.exactValue, "today " + (row.day ?? 0).signedPercent, total ?? gain].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func header(_ visible: [(column: Column, width: CGFloat)]) -> some View {
@@ -398,6 +391,7 @@ struct HoldingsList: View {
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken(row))
     }
 
     @ViewBuilder
@@ -462,9 +456,7 @@ struct InvestmentKPIs: View {
     }
 
     /// The Mac return tile's title for a picked period, or nil for All, which shows the lifetime total return.
-    static func returnLabel(_ period: String) -> String? {
-        ["1m": "Return, past month", "6m": "Return, past 6 months", "ytd": "Return, this year", "1y": "Return, past year"][period]
-    }
+    static func returnLabel(_ period: String) -> String? { ReturnBadges.returnLabel(period) }
 
     @ViewBuilder private var mwrrChip: some View {
         if let mwrr = performance?.mwrr, mwrr.converged == true, let irr = mwrr.irr {

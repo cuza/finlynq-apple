@@ -6,6 +6,7 @@ struct AmountPad: View {
         case digit(Int), dot, backspace
     }
 
+    var keyHeight: CGFloat = 46
     let onPress: (Key) -> Void
 
     private let rows: [[Key]] = [
@@ -19,8 +20,8 @@ struct AmountPad: View {
                 HStack(spacing: 6) {
                     ForEach(row, id: \.self) { key in
                         Button { onPress(key) } label: {
-                            label(key).font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.text)
-                                .frame(maxWidth: .infinity, minHeight: 46)
+                            label(key).font(.title2.weight(.medium)).foregroundStyle(Theme.text)
+                                .frame(maxWidth: .infinity, minHeight: keyHeight)
                                 .background(Theme.page, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .contentShape(Rectangle())
                         }

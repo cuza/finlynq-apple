@@ -19,6 +19,7 @@ struct GoalDetailView: View {
     @State private var loaded: Goal?
     @State private var writing = false
     @State private var writeError: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmDelete = false
 
     struct Data {
@@ -215,19 +216,19 @@ struct GoalDetailView: View {
         }
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 22) {
+                AdaptiveStack(spacing: 22) {
                     ZStack {
                         Circle().stroke(Theme.fill, lineWidth: 13)
                         Circle().trim(from: 0, to: fraction).stroke(color, style: StrokeStyle(lineWidth: 13, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                         Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.title.weight(.bold))
-                            .foregroundStyle(Theme.text).monospacedDigit()
+                            .foregroundStyle(Theme.text).monospacedDigit().lineLimit(1).minimumScaleFactor(0.4).padding(14)
                     }
                     .frame(width: 104, height: 104)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("To go").font(.subheadline).foregroundStyle(Theme.secondary)
                         Text(max(amounts.target - amounts.current, 0).wholeMoney(amounts.currency))
-                            .font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).monospacedDigit()
+                            .font(.largeTitle.bold()).foregroundStyle(Theme.text).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.6)
                         Text(GoalModel.growthLine(goal)
                             ?? "\(amounts.current.wholeMoney(amounts.currency)) of \(amounts.target.wholeMoney(amounts.currency))")
@@ -257,7 +258,18 @@ struct GoalDetailView: View {
                             detail: GoalModel.startDate(goal).map { "since \($0.monthDay)" } ?? "last 6 months")
         let projectedStat = stat("At this pace", projected.map { $0.formatted(.dateTime.month(.abbreviated).year()) } ?? "Not moving",
                                  detail: projection(projected, deadline).text, detailColor: projection(projected, deadline).color)
-        return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
+        // One column at accessibility sizes, where two side by side split their figures.
+        if typeSize.isAccessibilitySize {
+            return AnyView(VStack(alignment: .leading, spacing: 14) {
+                if let deadline, let needed {
+                    stat("Needed", "\(needed.wholeMoney(currency)) / month"); paceStat
+                    stat("Target date", deadline.formatted(.dateTime.month(.abbreviated).year())); projectedStat
+                } else {
+                    paceStat; projectedStat; SetTargetDateRow { present(.editGoal(goal)) }
+                }
+            })
+        }
+        return AnyView(Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
             if let deadline, let needed {
                 GridRow {
                     stat("Needed", "\(needed.wholeMoney(currency)) / month")
@@ -271,7 +283,7 @@ struct GoalDetailView: View {
                 GridRow { paceStat; projectedStat }
                 GridRow { SetTargetDateRow { present(.editGoal(goal)) }.gridCellColumns(2) }
             }
-        }
+        })
     }
 
     /// "5 months early" or "2 months late" against the target date, or "14 months from now" without one.
@@ -368,17 +380,19 @@ extension GoalDetailView {
                                     group: account.group, isLiability: account.type == "L", isInvestment: account.isInvestment
                                 )
                                 IconTile(symbol: symbol, tint: Theme.positive, background: Theme.positiveTint, size: 34)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
-                                    Text(account.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                                    let names = others.map(\.displayName).joined(separator: ", ")
-                                    Text(others.isEmpty ? growth(account.id, data) ?? account.group : "Also linked to \(names)")
-                                        .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
+                                AdaptiveStack(spacing: 4) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
+                                        Text(account.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                                        let names = others.map(\.displayName).joined(separator: ", ")
+                                        Text(others.isEmpty ? growth(account.id, data) ?? account.group : "Also linked to \(names)")
+                                            .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                                 Spacer()
                                 if let balance = data.accountBalances[account.id] {
                                     Text(balance.money(GoalModel.amounts(goal).currency)).font(.body.weight(.semibold))
-                                        .foregroundStyle(Theme.text).monospacedDigit().fixedSize()
+                                        .foregroundStyle(Theme.text).monospacedDigit().amountFit()
+                                }
                                 }
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
                             }

@@ -7,6 +7,7 @@ import SwiftUI
 /// The list loads on the field's first focus into `options`, which the host keeps, so a sheet asks once.
 struct PayeeField: View {
     @Environment(Session.self) private var session
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var text: String
     @Binding var options: [PayeeOption]?
     /// The row's caption; nil when the host draws it (the Mac Add form's grid).
@@ -32,8 +33,9 @@ struct PayeeField: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: spacing) {
-                if let label { label.frame(width: labelWidth, alignment: .leading) }
+            // The caption goes above the field at accessibility sizes, so it keeps whole words.
+            AdaptiveStack(spacing: spacing) {
+                if let label { label.frame(width: typeSize.isAccessibilitySize ? nil : labelWidth, alignment: .leading) }
                 field
             }
             .frame(minHeight: label == nil ? nil : rowHeight)

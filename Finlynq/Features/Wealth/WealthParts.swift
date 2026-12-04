@@ -15,15 +15,20 @@ nonisolated struct ValuePoint: Identifiable, Equatable {
 struct PeriodChips: View {
     @Binding var period: String
     static let options = [("1m", "1M"), ("6m", "6M"), ("ytd", "YTD"), ("1y", "1Y"), ("all", "All")]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 8) {
+        // One row of equal chips; at accessibility sizes they wrap at their own width.
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(FlowLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             ForEach(Self.options, id: \.0) { option in
                 let selected = option.0 == period
                 Button { period = option.0 } label: {
                     Text(option.1).font(.subheadline.weight(.semibold))
                         .foregroundStyle(selected ? Theme.page : Theme.text)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .padding(.horizontal, large ? 16 : 0)
+                        .frame(maxWidth: large ? nil : .infinity, minHeight: 32)
                         .background(selected ? Theme.text : .clear, in: Capsule())
                         .overlay { if !selected { Capsule().strokeBorder(Theme.hairline) } }
                         .contentShape(Capsule())
@@ -89,9 +94,12 @@ struct LegendItem: View {
     var value: String?
 
     var body: some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9)
-            Text(name).foregroundStyle(Theme.secondary)
+        // At accessibility sizes the figure goes under the name, so a legend item fits the screen.
+        AdaptiveStack(spacing: 6) {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 9, height: 9)
+                Text(name).foregroundStyle(Theme.secondary)
+            }
             if let value { Text(value).fontWeight(.semibold).monospacedDigit().foregroundStyle(Theme.text) }
         }
         .lineLimit(1)
@@ -105,14 +113,16 @@ struct Figure: View {
     var color: Color = Theme.text
     var detail: String?
     var size: CGFloat = 17
+    /// Grows `size` with Dynamic Type, so the figure never sits small under a large label.
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).font(.footnote).foregroundStyle(Theme.secondary)
             // Shrinks only for width. A short height proposal from the iPad loan column's layout scaled the
             // figures to 70%, under their labels.
-            Text(value).font(.system(size: size, weight: .bold)).monospacedDigit().foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+            Text(value).font(.system(size: size * scale, weight: .bold)).monospacedDigit().foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.5).fixedSize(horizontal: false, vertical: true)
             if let detail { Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,7 +158,8 @@ struct BottomActions: View {
             }
         }
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
-        .background(Theme.page.opacity(0.96))
+        // Opaque, so the page scrolling under the bar never shows through its tinted button.
+        .background(Theme.page)
         .overlay(alignment: .top) { Divider() }
     }
 }
@@ -161,6 +172,12 @@ extension Double {
     var signedPercent: String {
         let text = abs(self).formatted(.number.precision(.fractionLength(1))) + "%"
         return self < 0 ? "\u{2212}" + text : "+" + text
+    }
+
+    /// "12.3%" for a gain and "−12.3%" for a loss, for a percent in parentheses after a signed amount.
+    var gainPercent: String {
+        let text = abs(self).formatted(.number.precision(.fractionLength(1))) + "%"
+        return self < 0 ? "\u{2212}" + text : text
     }
 
     /// Green for gains, red for losses, the text color for zero.
@@ -243,4 +260,56 @@ extension Date {
     nonisolated var monthYear: String { formatted(.dateTime.month(.abbreviated).year()) }
     /// "Nov 15".
     nonisolated var monthDay: String { formatted(.dateTime.month(.abbreviated).day()) }
+}
+
+/// TWRR as a green pill and MWRR as grey text, top right of the market value card, over the period they cover.
+/// In a row after today's change, MWRR is a grey pill (iPadPInvestments.dc.html).
+struct ReturnBadges: View {
+    let performance: PortfolioPerformance?
+    /// The period picker's value: 1m, 6m, ytd, 1y or all. The server's returns are for this period.
+    let period: String
+    var inRow = false
+
+    var body: some View {
+        let layout = inRow ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .trailing, spacing: 6))
+        let twrr = performance?.twrr?.period
+        let irr = performance?.mwrr.flatMap { $0.converged == true ? $0.irr : nil }
+        layout {
+            if let twrr {
+                Chip(text: "TWRR " + (twrr * 100).signedPercent, tint: Theme.positive, background: Theme.positiveTint)
+                    .help("Time-weighted return for the period")
+            }
+            if let irr {
+                if inRow {
+                    Chip(text: "MWRR " + (irr * 100).signedPercent, tint: Theme.secondary, background: Theme.fill)
+                        .help("Money-weighted return (XIRR)")
+                } else {
+                    Text("MWRR " + (irr * 100).signedPercent).font(.footnote.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(Theme.secondary)
+                        .help("Money-weighted return (XIRR)")
+                }
+            }
+            if twrr != nil || irr != nil {
+                Text(Self.periodName(period)).font(.caption).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Self.accessibilityText(twrr: twrr, irr: irr, period: period))
+    }
+
+    /// "Past month" for the period the returns cover.
+    static func periodName(_ period: String) -> String {
+        ["1m": "Past month", "6m": "Past 6 months", "ytd": "This year", "1y": "Past year"][period] ?? "All time"
+    }
+
+    /// The Mac return tile's title for a picked period, or nil for All, which shows the lifetime total return.
+    static func returnLabel(_ period: String) -> String? {
+        period == "all" ? nil : "Return, " + periodName(period).lowercased()
+    }
+
+    static func accessibilityText(twrr: Double?, irr: Double?, period: String) -> String {
+        let parts = [twrr.map { "Time-weighted return " + ($0 * 100).signedPercent },
+                     irr.map { "money-weighted return " + ($0 * 100).signedPercent }].compactMap { $0 }
+        return parts.joined(separator: ", ") + ", " + periodName(period).lowercased()
+    }
 }

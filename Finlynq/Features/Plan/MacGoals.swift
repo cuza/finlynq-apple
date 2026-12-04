@@ -167,7 +167,7 @@ struct MacGoals: View {
                 .width(min: 80, ideal: 110).alignment(.numeric)
             TableColumn("Progress", value: \.progress) { row in
                 HStack(spacing: 8) {
-                    ProgressLine(value: min(row.progress, 1), color: GoalStyle.color(row.goal), height: 6)
+                    ProgressLine(value: min(row.progress, 1), color: GoalStyle.color(row.goal), height: 6, meaning: "saved")
                     Text(row.progress.formatted(.percent.precision(.fractionLength(0)))).fontWeight(.bold).monospacedDigit()
                         .frame(width: 40, alignment: .trailing)
                 }

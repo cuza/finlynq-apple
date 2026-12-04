@@ -46,4 +46,20 @@ struct ActivityStoreTests {
         await first
         #expect(store.rows.map(\.id) == [2])
     }
+
+    @Test func aSearchLooksThroughThePastYearUntilAMonthIsPicked() {
+        let store = ActivityStore()
+        let november = ActivityModel.bounds(of: store.month)
+        #expect(store.bounds == november && store.monthFilter != nil)
+        store.search = "Metro"
+        #expect(store.monthFilter == nil && store.monthTitle == "Past year")
+        #expect(store.bounds.start == ActivityModel.bounds(of: ActivityStore.recentMonths().last!).start)
+        #expect(store.bounds.end == november.end)
+        store.search = "Metr"
+        #expect(store.monthFilter == nil, "editing the search keeps the year")
+        store.monthFilter = ActivityStore.recentMonths()[1]
+        #expect(store.monthFilter == ActivityStore.recentMonths()[1] && store.bounds.start != november.start)
+        store.search = ""
+        #expect(store.monthFilter != nil)
+    }
 }

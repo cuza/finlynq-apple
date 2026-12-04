@@ -82,6 +82,7 @@ private struct NameMergeSheet: View {
                     HStack(spacing: 12) {
                         radio(kept == nil)
                         TextField("Or type a new name", text: $typed).focused($typing).autocorrectionDisabled()
+                            .accessibilityLabel("New name")
                     }
                     .frame(minHeight: 50)
                 }

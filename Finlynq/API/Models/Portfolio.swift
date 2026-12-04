@@ -23,10 +23,23 @@ nonisolated struct PortfolioOverview: Decodable {
         let accountName: String?
         let firstPurchaseDate: String?
         let marketValueDisplay: Double?
+        let costBasisDisplay: Double?
+        let unrealizedGainDisplay: Double?
+        /// In the holding's own currency.
         let unrealizedGainPct: Double?
         let changePct: Double?
         var isCash: Bool { assetType == "cash" }
         var label: String { symbol?.readable ?? name?.readable ?? "Holding" }
+        /// The name under the label when it says more than the symbol, else the asset type.
+        var subtitle: String {
+            if let name = name?.readable, name != label { return name }
+            return assetType?.capitalized ?? ""
+        }
+        /// The gain in percent of cost in the display currency, so it matches the display-currency gain beside it.
+        var displayGainPct: Double? {
+            guard let gain = unrealizedGainDisplay, let cost = costBasisDisplay, cost > 0 else { return unrealizedGainPct }
+            return gain / cost * 100
+        }
     }
 
     struct Summary: Decodable {
@@ -73,6 +86,7 @@ nonisolated struct PortfolioOverview: Decodable {
         /// `*Native` field is null too.
         let nativeCurrency: String?
         let avgCostNative: Double?
+        let costBasisNative: Double?
         let currentPriceNative: Double?
         let marketValueNative: Double?
         let unrealizedGainNative: Double?

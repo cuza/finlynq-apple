@@ -5,7 +5,27 @@ import Observation
 @Observable
 final class ActivityStore {
     var month = ActivityStore.recentMonths()[0]
-    var search = ""
+    /// A search looks through the past year, not only `month`, until a month is picked or the search is cleared.
+    var search = "" {
+        didSet { if search.isEmpty != oldValue.isEmpty { allMonths = !search.isEmpty } }
+    }
+    /// The list covers the past year (`recentMonths`) instead of `month`.
+    private(set) var allMonths = false
+
+    /// The month picker's value: nil for the past year while searching.
+    var monthFilter: Date? {
+        get { allMonths ? nil : month }
+        set {
+            allMonths = newValue == nil
+            if let newValue { month = newValue }
+        }
+    }
+
+    /// "November 2026", for the month menus.
+    static func monthName(_ month: Date) -> String { month.formatted(.dateTime.month(.wide).year()) }
+
+    /// "November", or "Past year" while a search covers every recent month.
+    var monthTitle: String { allMonths ? "Past year" : month.formatted(.dateTime.month(.wide)) }
     /// The month calendar in place of the list.
     var showsCalendar = false
     var accountId: Int?
@@ -41,7 +61,14 @@ final class ActivityStore {
     var hasFilters: Bool { !search.isEmpty || accountId != nil || categoryId != nil || uncategorizedOnly }
 
     /// Changes whenever the server query changes. Search is debounced by the caller.
-    var queryKey: String { "\(APIDate.string(month).prefix(7))|\(search)|\(accountId ?? 0)|\(categoryId ?? 0)" }
+    var queryKey: String { "\(bounds.start)|\(bounds.end)|\(search)|\(accountId ?? 0)|\(categoryId ?? 0)" }
+
+    /// The dates the list covers: `month`, or the past year while searching.
+    var bounds: (start: String, end: String) {
+        let months = Self.recentMonths()
+        guard allMonths, let oldest = months.last, let newest = months.first else { return ActivityModel.bounds(of: month) }
+        return (ActivityModel.bounds(of: oldest).start, ActivityModel.bounds(of: newest).end)
+    }
 
     /// Bumped by every load. A load that finds a newer number when it finishes drops its result.
     private var generation = 0
@@ -51,7 +78,7 @@ final class ActivityStore {
     func load(api: APIClient, currency: String) async {
         generation += 1
         let mine = generation
-        let bounds = ActivityModel.bounds(of: month)
+        let bounds = bounds
         var query = TransactionQuery(
             search: search.isEmpty ? nil : search, accountId: accountId, categoryId: categoryId,
             startDate: bounds.start, endDate: bounds.end, limit: pageSize

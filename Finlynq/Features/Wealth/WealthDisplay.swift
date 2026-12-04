@@ -145,11 +145,22 @@ nonisolated extension WealthModel {
         let unrealized: Double
         let totalReturn: Double
         let dividends: Double
+        /// The gains in percent of cost, in `currency`. The server's percents are in the display currency, where the
+        /// cost is converted at each purchase's rate and the value at today's, so they differ from the native ones.
+        var unrealizedPct: Double?
+        var totalReturnPct: Double?
     }
 
     static func figures(_ holding: PortfolioOverview.Holding, display: String) -> HoldingFigures {
         let native = holding.nativeCurrency != nil && holding.currentPriceNative != nil
         let change = native ? holding.dayChangeNative : holding.dayChangeDisplay
+        let unrealized = native ? holding.unrealizedGainNative ?? holding.unrealizedGainDisplay : holding.unrealizedGainDisplay
+        let total = native ? holding.totalReturnNative ?? holding.totalReturnDisplay : holding.totalReturnDisplay
+        let cost = native ? holding.costBasisNative : nil
+        let ofCost = { (gain: Double, server: Double?) -> Double? in
+            guard native else { return server }
+            return cost.flatMap { $0 > 0 ? gain / $0 * 100 : nil }
+        }
         return HoldingFigures(
             currency: native ? holding.nativeCurrency ?? display : display,
             price: native ? holding.currentPriceNative : holding.currentPriceDisplay,
@@ -157,9 +168,11 @@ nonisolated extension WealthModel {
             positionChange: change,
             value: native ? holding.marketValueNative ?? holding.marketValueDisplay : holding.marketValueDisplay,
             avgCost: native ? holding.avgCostNative : holding.avgCostDisplay,
-            unrealized: native ? holding.unrealizedGainNative ?? holding.unrealizedGainDisplay : holding.unrealizedGainDisplay,
-            totalReturn: native ? holding.totalReturnNative ?? holding.totalReturnDisplay : holding.totalReturnDisplay,
-            dividends: native ? holding.dividendsNative ?? holding.dividendsDisplay : holding.dividendsDisplay
+            unrealized: unrealized,
+            totalReturn: total,
+            dividends: native ? holding.dividendsNative ?? holding.dividendsDisplay : holding.dividendsDisplay,
+            unrealizedPct: ofCost(unrealized, holding.unrealizedGainPct),
+            totalReturnPct: ofCost(total, holding.totalReturnPct)
         )
     }
 

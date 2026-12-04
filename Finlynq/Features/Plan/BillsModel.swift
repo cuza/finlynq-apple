@@ -83,11 +83,20 @@ nonisolated enum BillsModel {
     // MARK: Writes
 
     /// Track: the suggestion as a subscription with the payee's average amount, in its own currency.
-    static func trackInput(_ suggestion: RecurringSuggestion) -> SubscriptionInput {
+    static func trackInput(_ suggestion: RecurringSuggestion, today: Date = Fixtures.today) -> SubscriptionInput {
         SubscriptionInput(
             name: suggestion.payee, amount: abs(suggestion.avgAmount), currency: suggestion.currency, frequency: suggestion.frequency,
-            categoryId: suggestion.categoryId, accountId: suggestion.accountId, nextDate: suggestion.nextDate, notes: nil
+            categoryId: suggestion.categoryId, accountId: suggestion.accountId,
+            nextDate: nextDue(suggestion.nextDate, frequency: suggestion.frequency, today: today), notes: nil
         )
+    }
+
+    /// The server's guess at the next payment, moved forward by the frequency until it is today or later, so a new
+    /// bill never starts overdue.
+    static func nextDue(_ next: String?, frequency: String, today: Date) -> String? {
+        guard let next, let date = APIDate.parse(next) else { return next }
+        let later = Calendar(identifier: .gregorian).date(byAdding: .year, value: 2, to: today) ?? today
+        return BudgetModel.occurrences(next: date, frequency: frequency, from: today, through: later).first.map(APIDate.string) ?? next
     }
 
     /// Pause or Resume: the bill as it is, with the new status. A note the server sent still encrypted is left out, so

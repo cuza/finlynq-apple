@@ -154,12 +154,17 @@ struct BudgetView: View {
         }
     }
 
+    /// Empty for a month that has ended.
     private func perDay(_ left: Double) -> String {
-        BudgetModel.perDayText(left: left, today: Fixtures.today, month: month, currency: currency)
+        BudgetModel.perDayText(left: left, today: Fixtures.today, month: month, currency: currency) ?? ""
     }
 
+    private func leftTitle(_ left: Double) -> String { BudgetModel.leftTitle(left: left, month: month, today: Fixtures.today) }
+
+    private var isCurrentMonth: Bool { BudgetModel.monthKey(month) == BudgetModel.monthKey(Fixtures.today) }
+
     private func legend(_ budget: BudgetMonth, limit: Int) -> some View {
-        HStack(spacing: 12) {
+        FlowLayout(spacing: 12) {
             ForEach(Array(slices(budget, limit: limit).enumerated()), id: \.element.id) { index, slice in
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2)
@@ -178,7 +183,7 @@ struct BudgetView: View {
                 .init(id: slice.id, label: slice.name, amount: slice.spent,
                       color: slice.isOther ? Self.otherColor : Theme.categoryPalette[index])
             },
-            total: budget.summary.plannedSpending, height: height
+            total: budget.spendingTotal.available, height: height, currency: currency
         )
     }
 
@@ -205,18 +210,18 @@ extension BudgetView {
         let left = budget.spendingTotal.remaining
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(left >= 0 ? "Left to spend" : "Over budget").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
+                Text(leftTitle(left)).font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
                 if summary.plannedSpending > 0 {
                     let hero = Text(abs(left).wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit()
                         .foregroundStyle(left >= 0 ? Theme.text : Theme.negative).lineLimit(1).minimumScaleFactor(0.6)
-                    let spent = Text("\(summary.spent.wholeMoney(currency)) of \(summary.plannedSpending.wholeMoney(currency)) spent")
-                        .monospacedDigit().foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    let spent = Text(BudgetModel.spentText(budget, currency: currency))
+                        .monospacedDigit().foregroundStyle(Theme.secondary).lineLimit(2).minimumScaleFactor(0.8)
                     if width == .wide {
                         // iPad landscape's column is narrow beside the list, so the spent figure gets its own line.
                         hero
                         spent.font(.subheadline)
                     } else {
-                        HStack(alignment: .firstTextBaseline) { hero; Spacer(minLength: 8); spent.font(.footnote) }
+                        AdaptiveStack(alignment: .firstTextBaseline) { hero; Spacer(minLength: 8); spent.font(.footnote) }
                     }
                     bar(budget, limit: 3, height: 10)
                     // The days figure moves under the legend when both don't fit on one line.
@@ -238,7 +243,7 @@ extension BudgetView {
                         .foregroundStyle(Theme.secondary)
                 }
                 Divider().padding(.vertical, 4)
-                incomeLine(budget, soFar: false).font(.footnote).lineLimit(1).minimumScaleFactor(0.8)
+                incomeLine(budget, soFar: false).font(.footnote).lineLimit(2).minimumScaleFactor(0.8)
             }
         }
     }
@@ -246,7 +251,7 @@ extension BudgetView {
     /// "Income $6,400 of $6,400" (or "$0 so far" in portrait) and what is left to plan.
     private func incomeLine(_ budget: BudgetMonth, soFar: Bool) -> some View {
         let summary = budget.summary
-        return HStack {
+        return AdaptiveStack {
             let received = Text(summary.receivedIncome.wholeMoney(currency)).fontWeight(.semibold).foregroundStyle(Theme.text)
             if summary.plannedIncome > 0 {
                 let planned = Text(summary.plannedIncome.wholeMoney(currency)).fontWeight(.semibold).foregroundStyle(Theme.text)
@@ -288,7 +293,7 @@ extension BudgetView {
         return HStack(alignment: detail ? .top : .center, spacing: 14) {
             IconTile(symbol: icon.0, tint: icon.1, background: highlighted ? Theme.card : icon.1.opacity(0.14), size: detail ? 36 : 34)
             VStack(spacing: detail ? 8 : 9) {
-                HStack(alignment: detail ? .center : .firstTextBaseline, spacing: 8) {
+                AdaptiveStack(alignment: detail ? .center : .firstTextBaseline, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         BudgetLineTitle(line: row.line, currency: currency, lineLimit: detail ? 2 : 1)
                         if detail && budgeted > 0 {
@@ -299,7 +304,7 @@ extension BudgetView {
                     Spacer(minLength: 0)
                     label.font(.body).monospacedDigit().fixedSize()
                 }
-                ProgressLine(value: budgeted > 0 ? row.line.actual / budgeted : 0, color: barColor(row, budget), height: 6)
+                ProgressLine(value: budgeted > 0 ? row.line.actual / budgeted : 0, color: barColor(row, budget), height: 6, meaning: "used")
             }
         }
         .padding(.vertical, 10)
@@ -385,7 +390,7 @@ extension BudgetView {
                     MonthStepper(month: $month, format: .dateTime.month(.wide).year())
                     Spacer()
                     let days = BudgetModel.daysRemaining(today: Fixtures.today, month: month)
-                    Text("\(days) \(days == 1 ? "day" : "days") left").font(.subheadline).foregroundStyle(Theme.secondary)
+                    if days > 0 { Text("\(days) \(days == 1 ? "day" : "days") left").font(.subheadline).foregroundStyle(Theme.secondary) }
                 }
                 portraitSummary(budget)
                 chips(budget)
@@ -413,13 +418,13 @@ extension BudgetView {
         let left = budget.spendingTotal.remaining
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(left >= 0 ? "Left to spend" : "Over budget").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
+                Text(leftTitle(left)).font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
                 if summary.plannedSpending > 0 {
                     Text(abs(left).wholeMoney(currency)).font(.system(size: 40, weight: .bold)).monospacedDigit()
                         .foregroundStyle(left >= 0 ? Theme.text : Theme.negative).lineLimit(1).minimumScaleFactor(0.6)
-                    HStack {
+                    AdaptiveStack {
                         let spent = Text(summary.spent.wholeMoney(currency)).fontWeight(.semibold).foregroundStyle(Theme.text)
-                        Text("\(spent) of \(summary.plannedSpending.wholeMoney(currency)) spent")
+                        Text("\(spent) of \(budget.spendingTotal.available.wholeMoney(currency)) spent")
                         Spacer()
                         let perDay = BudgetModel.leftPerDay(left: left, today: Fixtures.today, month: month)
                         if perDay > 0 { Text("\(perDay.wholeMoney(currency))/day") }
@@ -432,7 +437,7 @@ extension BudgetView {
                         .foregroundStyle(Theme.secondary)
                 }
                 Divider().padding(.vertical, 4)
-                incomeLine(budget, soFar: true).font(.subheadline)
+                incomeLine(budget, soFar: isCurrentMonth).font(.subheadline)
             }
         }
     }
@@ -445,7 +450,7 @@ extension BudgetView {
         let current = list.first { $0.id == selected } ?? list.first
         return ScrollView {
             VStack(spacing: 16) {
-                MacBudgetSummary(budget: budget, currency: currency, perDay: perDay)
+                MacBudgetSummary(budget: budget, currency: currency, month: month, perDay: perDay)
                 MacBudgetTable(
                     budget: budget, month: month, currency: currency, selected: current?.id,
                     color: { color(of: $0, budget) },

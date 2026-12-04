@@ -121,4 +121,10 @@ extension APIClientTests {
             #expect(!fresh.isSaved)
         }
     }
+
+    @Test @MainActor func theRememberLineNamesTheAccountOrSaysThisAccount() {
+        #expect(ImportMappingView.rememberText(accountName: "Chequing", wide: false) == "Use for every Chequing import")
+        #expect(ImportMappingView.rememberText(accountName: "", wide: false) == "Use for every import to this account")
+        #expect(ImportMappingView.rememberText(accountName: "", wide: true) == "Use these columns for every import to this account")
+    }
 }

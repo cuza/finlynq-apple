@@ -348,7 +348,7 @@ struct LoanMacDetail: View {
                         Text(WealthModel.remaining(loan).wholeMoney(loan.currency)).font(.system(size: 30, weight: .bold)).monospacedDigit()
                         Text("of \(loan.principal.wholeMoney(loan.currency))").foregroundStyle(Theme.secondary)
                     }
-                    ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.accent, height: 8)
+                    ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.accent, height: 8, meaning: "paid")
                     HStack {
                         Text(data.paidText)
                         Spacer()

@@ -75,7 +75,7 @@ struct SplitEditor: View {
                     segments: drafts.enumerated().map { index, draft in
                         .init(id: draft.id.uuidString, label: name(draft), amount: draft.amount, color: color(index))
                     },
-                    total: abs(total), height: compact ? 6 : 8
+                    total: abs(total), height: compact ? 6 : 8, currency: currency
                 )
             }
             VStack(spacing: 0) {

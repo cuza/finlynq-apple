@@ -76,7 +76,7 @@ struct MacInsights: View {
                     Text("No spending in this period.").foregroundStyle(Theme.secondary).padding(.horizontal, 16)
                 } else {
                     CategoryBar(segments: rows.map { .init(id: $0.id, label: $0.name, amount: $0.amount, color: $0.color) },
-                                total: total, height: 8)
+                                total: total, height: 8, currency: currency)
                         .padding(.horizontal, 16)
                     table(rows, total: total)
                 }

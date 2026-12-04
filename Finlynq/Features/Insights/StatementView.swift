@@ -187,12 +187,12 @@ struct StatementView: View {
         let wide = width != .compact
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
+                FlowLayout(spacing: 8) {
                     FilterChip(title: "This year", active: range == .thisYear) { range = .thisYear }
                     FilterChip(title: "Last year", active: range == .lastYear) { range = .lastYear }
                     FilterChip(title: "Custom", active: range == .custom) { range = .custom }
                 }
-                HStack {
+                AdaptiveStack {
                     Text(rangeText).font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit()
                     Spacer()
                     SegmentBar("Columns", options: [(false, "Month"), (true, "Quarter")], selection: $quarterly).fixedSize()
@@ -272,19 +272,24 @@ struct StatementView: View {
         let shareText = share < 0.01 ? "<1%" : share.formatted(.percent.precision(.fractionLength(0)))
         return HStack(spacing: 12) {
             IconTile(symbol: icon.0, tint: icon.1, background: icon.1.opacity(0.14), size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(line.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                // "100%" on iPhone, where "of income" didn't fit beside the sparkline. One rule for the whole card, so
-                // neighbouring rows don't mix "100%" with "<1% of income".
-                Text(width == .compact ? shareText : "\(shareText) of \(kind)")
-                    .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
+            // The amount goes under the name at accessibility sizes.
+            AdaptiveStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    // "100%" on iPhone, where "of income" didn't fit beside the sparkline. One rule for the whole card,
+                    // so neighbouring rows don't mix "100%" with "<1% of income".
+                    Text(width == .compact ? shareText : "\(shareText) of \(kind)")
+                        .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    let values = statement.columns.map { line.value(in: $0) }
+                    Sparkline(values: values, partial: statement.columns.map(\.isPartial), color: color).frame(width: 44, height: 20)
+                    Text(MoneyText.format(sign * line.total, currency: currency, signed: sign > 0, cents: false))
+                        .font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(sign > 0 ? Theme.positive : Theme.text)
+                        .amountFit()
+                }
             }
-            Spacer(minLength: 8)
-            Sparkline(values: statement.columns.map { line.value(in: $0) }, partial: statement.columns.map(\.isPartial), color: color)
-                .frame(width: 44, height: 20)
-            Text(MoneyText.format(sign * line.total, currency: currency, signed: sign > 0, cents: false))
-                .font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(sign > 0 ? Theme.positive : Theme.text)
-                .lineLimit(1).fixedSize()
         }
         .padding(.vertical, 9)
         .contentShape(Rectangle())
@@ -303,11 +308,11 @@ private struct StatementSummaryCard: View {
         let partial = statement.columns.last { $0.isPartial }
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
+                AdaptiveStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Net savings").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
-                        Text(MoneyText.format(net, currency: currency, cents: false)).font(.system(size: 32, weight: .bold))
-                            .foregroundStyle(net >= 0 ? Theme.text : Theme.negative).monospacedDigit()
+                        Text(MoneyText.format(net, currency: currency, cents: false)).font(.largeTitle.bold())
+                            .foregroundStyle(net >= 0 ? Theme.text : Theme.negative).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     }
                     Spacer()
                     if let rate {
@@ -316,14 +321,14 @@ private struct StatementSummaryCard: View {
                              background: rate >= 0 ? Theme.positiveTint : Theme.negativeTint)
                     }
                 }
-                HStack(alignment: .top) {
+                AdaptiveStack(alignment: .top) {
                     let income = MoneyText.format(statement.totalIncome, currency: currency, signed: true, cents: false)
                     figure("Income", income, Theme.positive)
                     figure("Expenses", MoneyText.format(-statement.totalExpenses, currency: currency, cents: false), Theme.text)
                     figure("Savings rate", rate.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "\u{2013}", Theme.text)
                 }
                 Divider()
-                HStack(spacing: 12) {
+                AdaptiveStack(spacing: 12) {
                     swatch(Theme.positiveBar, "Income")
                     swatch(Theme.spendBar, "Expenses")
                     Spacer()
@@ -398,6 +403,8 @@ private struct StatementLineChart: View {
                     BarMark(x: .value("Period", column.id), y: .value("Amount", line.value(in: column)), width: .ratio(0.7))
                         .foregroundStyle(color.opacity(column.isPartial ? 0.4 : column.id == highest?.0.id ? 1 : 0.75))
                         .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .accessibilityLabel(column.label)
+                        .accessibilityValue(line.value(in: column).wholeMoney(currency))
                 }
                 if average > 0 {
                     RuleMark(y: .value("Average", average)).foregroundStyle(Theme.secondary)

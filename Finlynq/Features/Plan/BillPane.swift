@@ -187,6 +187,17 @@ struct BillPane: View {
         }
     }
 
+    /// "/mo" after an amount where "a month" doesn't fit.
+    static func shortPer(_ frequency: String) -> String {
+        switch frequency {
+        case "weekly": "/wk"
+        case "monthly": "/mo"
+        case "quarterly": "/qtr"
+        case "annual", "yearly": "/yr"
+        default: " " + per(frequency)
+        }
+    }
+
     /// "a month" after a monthly bill's own amount.
     static func per(_ frequency: String) -> String {
         switch frequency {

@@ -138,14 +138,16 @@ nonisolated struct HomeModel {
                     subtitle = "\(left.wholeMoney(currency)) left with \(days) \(days == 1 ? "day" : "days") to go"
                 }
                 let kind = AttentionItem.Kind.budgetWarning(categoryName: line.name, percent: percent, left: left)
+                // The category's own page, where its budget and spending are.
+                let route = BudgetModel.categoryId(line).map(AppRoute.category) ?? .budget
                 if trailing {
                     return AttentionItem(
                         kind: kind, title: line.name,
-                        subtitle: "\(line.actual.wholeMoney(currency)) spent of \(budgeted.wholeMoney(currency))", route: .budget,
+                        subtitle: "\(line.actual.wholeMoney(currency)) spent of \(budgeted.wholeMoney(currency))", route: route,
                         trailing: "\(abs(left).wholeMoney(currency)) \(left < 0 ? "over" : "left")"
                     )
                 }
-                return AttentionItem(kind: kind, title: title, subtitle: subtitle, route: .budget)
+                return AttentionItem(kind: kind, title: title, subtitle: subtitle, route: route)
             }
     }
 
@@ -265,11 +267,12 @@ nonisolated struct HomeModel {
         return series.filter { $0.day >= start }
     }
 
-    /// Change in net worth since the first of the month (or the start of the series if it begins later).
+    /// Change in net worth this month: from the last point before the first of the month (the end of last month, as
+    /// the Net worth page and Insights count it), or the start of the series if it begins later.
     static func monthChange(_ series: [NetWorthHistory.Point], today: Date) -> Double? {
         guard let last = series.last else { return nil }
         let first = calendar.dateInterval(of: .month, for: today)?.start ?? today
-        let base = series.last { $0.day <= first } ?? series[0]
+        let base = series.last { $0.day < first } ?? series[0]
         return last.value - base.value
     }
 

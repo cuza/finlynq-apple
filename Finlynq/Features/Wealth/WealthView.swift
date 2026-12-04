@@ -249,7 +249,7 @@ private struct InvestmentsSummaryCard: View {
             if !top.isEmpty {
                 let colors = colors(top, overview)
                 AllocationBar(segments: zip(top, colors).map { ($0.share, $1) })
-                HStack(spacing: 14) {
+                FlowLayout(spacing: 14) {
                     ForEach(top) { slice in
                         let share = precise ? (slice.share * 100).formatted(.number.precision(.fractionLength(1)))
                             : String(Int((slice.share * 100).rounded()))
@@ -350,7 +350,7 @@ private struct DebtsSection: View {
                 let payoff = loan.payoffDate.flatMap(APIDate.parse)
                 let payoffText = payoff.map { "paid off \($0.monthYear)" } ?? "no payoff date"
                 AccountLine(balance: balance, name: loan.displayName, detail: "\(payment) \u{00B7} \(payoffText)")
-                ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 6)
+                ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 6, meaning: "paid")
                     .padding(.leading, 48).padding(.bottom, 14)
             } else {
                 AccountLine(balance: balance, detail: data.cardPayments[balance.accountId].map(WealthModel.lastPaidText))
@@ -371,13 +371,16 @@ struct AccountLine: View {
         let name = name ?? balance.name
         HStack(spacing: 12) {
             AccountLogo(balance, name: name)
-            VStack(alignment: .leading, spacing: 2) {
-                Text.account(name, alias: balance.shownAlias, aliasFont: .subheadline)
-                    .font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2) }
+            // The balance goes under the name at accessibility sizes, so the name keeps its room.
+            AdaptiveStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text.account(name, alias: balance.shownAlias, aliasFont: .subheadline)
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2) }
+                }
+                Spacer(minLength: 0)
+                RowAmount(amount: balance.balance, currency: balance.currency, font: .body.weight(.semibold))
             }
-            Spacer(minLength: 8)
-            RowAmount(amount: balance.balance, currency: balance.currency, font: .body.weight(.semibold))
         }
         .padding(.vertical, detail == nil ? 14 : 12)
         .contentShape(Rectangle())

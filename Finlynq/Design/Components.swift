@@ -6,7 +6,9 @@ struct Card<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        content
+        // A row that can't shrink at the largest text sizes stays inside its card instead of widening every card on
+        // the page past the screen.
+        ClampWidth { content }
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -78,6 +80,8 @@ struct ProgressLine: View {
     let value: Double
     var color: Color = Theme.accent
     var height: CGFloat = 6
+    /// What the percent counts, read after it: "66% used", "40% paid".
+    var meaning: String?
 
     var body: some View {
         GeometryReader { proxy in
@@ -88,7 +92,7 @@ struct ProgressLine: View {
         }
         .frame(height: height)
         .accessibilityElement()
-        .accessibilityValue(value.formatted(.percent.precision(.fractionLength(0))))
+        .accessibilityValue([value.formatted(.percent.precision(.fractionLength(0))), meaning].compactMap { $0 }.joined(separator: " "))
     }
 }
 
@@ -129,17 +133,24 @@ struct RowAmount: View {
     var color: Color = Theme.text
 
     var body: some View {
-        if currency != session.currency, let rate = session.rates[currency] {
+        let lines = Self.lines(amount, currency: currency, display: session.currency, rate: session.rates[currency], signed: signed)
+        if let native = lines.native {
             VStack(alignment: .trailing, spacing: 1) {
-                Text(MoneyText.format(amount * rate, currency: session.currency, signed: signed, cents: false))
-                    .font(font).foregroundStyle(color)
-                Text(abs(amount).money(currency)).font(.caption).foregroundStyle(Theme.secondary)
+                Text(lines.main).font(font).foregroundStyle(color)
+                Text(native).font(.caption).foregroundStyle(Theme.secondary)
             }
-            .monospacedDigit().lineLimit(1).fixedSize()
+            .monospacedDigit().amountFit()
         } else {
-            Text(MoneyText.format(amount, currency: currency, signed: signed))
-                .font(font).foregroundStyle(color).monospacedDigit().lineLimit(1).fixedSize()
+            Text(lines.main).font(font).foregroundStyle(color).monospacedDigit().amountFit()
         }
+    }
+
+    /// The converted amount in whole units over the native amount, or the native amount alone when the row is in the
+    /// display currency or has no rate. Both lines carry the amount's sign.
+    static func lines(_ amount: Double, currency: String, display: String, rate: Double?, signed: Bool) -> (main: String, native: String?) {
+        let native = MoneyText.format(amount, currency: currency, signed: signed)
+        guard currency != display, let rate else { return (native, nil) }
+        return (MoneyText.format(amount * rate, currency: display, signed: signed, cents: false), native)
     }
 }
 
@@ -180,4 +191,126 @@ struct PrimaryButtonStyle: ButtonStyle {
                 .opacity(configuration.isPressed ? 0.85 : 1)
         }
     }
+}
+
+/// Grey rounded search field from the designs, always visible above the list.
+struct SearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).accessibilityHidden(true)
+            TextField("Search payee, note, tag or amount", text: $text)
+                .foregroundStyle(Theme.text)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .accessibilityLabel("Search transactions")
+                .accessibilityIdentifier("activitySearch")
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .foregroundStyle(Theme.secondary)
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Takes the width it is offered even when its content asks for more: the content is laid out at that width and an
+/// unshrinkable part draws past the trailing edge, so the parents keep the screen's width.
+struct ClampWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: min(size.width, proposal.width ?? size.width), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: proposal.height))
+    }
+}
+
+/// Lays children out in rows, wrapping to the next row when one is full: chips, tags and chart legends. A child wider
+/// than a row gets the row's width, so long text wraps inside it.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for (index, size) in zip(row.indices, row.sizes) {
+                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var y: CGFloat = 0
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            var size = subviews[index].sizeThatFits(.unspecified)
+            if size.width > width { size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if !row.indices.isEmpty, row.width + spacing + size.width > width {
+                rows.append(row)
+                row = Row(y: row.y + row.height + spacing)
+            }
+            row.width += (row.indices.isEmpty ? 0 : spacing) + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+            row.sizes.append(size)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
+    }
+}
+
+/// A row that stacks its parts at accessibility text sizes, where side by side they would not fit the screen.
+struct AdaptiveStack<Content: View>: View {
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat?
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let large = typeSize.isAccessibilitySize
+        let layout = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
+        // Stacked, it keeps to the leading edge even inside a centred parent.
+        layout { content }.frame(maxWidth: large ? .infinity : nil, alignment: .leading)
+    }
+}
+
+/// One amount on one line. At its full size beside a name; at accessibility sizes, where the row stacks, it scales
+/// down to the row's width rather than splitting mid-number or running off the screen.
+struct AmountFit: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        let large = typeSize.isAccessibilitySize
+        content.lineLimit(1).minimumScaleFactor(large ? 0.5 : 1).fixedSize(horizontal: !large, vertical: false)
+    }
+}
+
+extension View {
+    /// `ClampWidth` around this view: a page's column keeps the screen's width when one row can't shrink.
+    func clampWidth() -> some View { ClampWidth { self } }
+
+    /// `AmountFit`: an amount that never wraps, and shrinks only at accessibility sizes.
+    func amountFit() -> some View { modifier(AmountFit()) }
 }

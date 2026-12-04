@@ -145,7 +145,7 @@ struct LoanView: View {
                 Picker("Section", selection: $tab) {
                     ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Section")
                 switch tab {
                 case .payoff: payoff(data)
                 case .schedule: LoanScheduleList(data: data, retry: reload)
@@ -184,7 +184,7 @@ struct LoanView: View {
                     HeadlineMoney(amount: WealthModel.remaining(loan), currency: loan.currency, size: 36)
                     Text("of \(loan.principal.wholeMoney(loan.currency)) borrowed").font(.subheadline).foregroundStyle(Theme.secondary)
                 }
-                ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 8)
+                ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 8, meaning: "paid")
                 HStack(alignment: .top) {
                     Text(compact ? "\(data.rateText) \u{00B7} \(data.paymentText)" : data.paidText)
                     Spacer()
@@ -266,8 +266,12 @@ struct LoanView: View {
                 let past = bar.year < thisYear
                 BarMark(x: .value("Year", String(bar.year)), y: .value("Interest", bar.interest))
                     .foregroundStyle(Theme.spendBar.opacity(past ? 0.4 : 1)).cornerRadius(4)
+                    .accessibilityLabel(String(bar.year))
+                    .accessibilityValue("Interest \(bar.interest.wholeMoney(currency)) a payment")
                 BarMark(x: .value("Year", String(bar.year)), y: .value("Principal", bar.principal))
                     .foregroundStyle(Theme.accent.opacity(past ? 0.45 : 1)).cornerRadius(4)
+                    .accessibilityLabel(String(bar.year))
+                    .accessibilityValue("Principal \(bar.principal.wholeMoney(currency)) a payment")
             }
             if bars.contains(where: { $0.year == thisYear }) {
                 RuleMark(x: .value("Year", String(thisYear)))
@@ -287,6 +291,7 @@ struct LoanView: View {
         .padding(.top, 10)
         .frame(height: 150)
         .accessibilityLabel("Each payment shifts from interest toward principal")
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     // MARK: Loading and saving

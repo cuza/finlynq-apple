@@ -152,7 +152,7 @@ struct DebtsView: View {
                 Spacer()
                 Text(WealthModel.remaining(loan).wholeMoney(loan.currency)).font(.body.weight(.semibold)).monospacedDigit()
             }
-            ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 6)
+            ProgressLine(value: WealthModel.percentPaid(loan), color: Theme.spendBar, height: 6, meaning: "paid")
             HStack {
                 Text("\(Int((WealthModel.percentPaid(loan) * 100).rounded()))% paid")
                 Spacer()
@@ -308,7 +308,7 @@ extension DebtsView {
                 Text(WealthModel.remaining(loan).wholeMoney(loan.currency)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .fixedSize()
             }
-            ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4)
+            ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4, meaning: "paid")
                 .padding(.leading, 38)
         }
         .foregroundStyle(tint)
@@ -390,7 +390,7 @@ extension DebtsView {
                         padRow(symbol: "creditcard", name: card.name,
                                lines: [data.cardPayments[card.accountId].map(WealthModel.lastPaidText)].compactMap { $0 },
                                amounts: [card.convertedBalance.wholeMoney(display),
-                                         card.currency == display ? nil : abs(card.balance).money(card.currency),
+                                         card.currency == display ? nil : MoneyText.format(card.balance, currency: card.currency),
                                          WealthModel.isCredit(card) ? "Credit" : nil].compactMap { $0 },
                                selected: false)
                         .padding(14)
@@ -439,7 +439,7 @@ extension DebtsView {
                    amounts: [(-owed * WealthModel.displayRate(loan)).wholeMoney(display),
                              loan.currency == display ? nil : owed.money(loan.currency)].compactMap { $0 },
                    selected: selected)
-            ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4)
+            ProgressLine(value: WealthModel.percentPaid(loan), color: selected ? .white : Theme.spendBar, height: 4, meaning: "paid")
         }
         .padding(14)
         .background(selected ? Theme.accent : Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))

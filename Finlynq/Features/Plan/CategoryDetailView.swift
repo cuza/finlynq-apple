@@ -219,7 +219,7 @@ struct CategoryDetailView: View {
                     // Under the hero, as iPadPCategory draws it: beside it, the figure wraps to two lines.
                     hero
                     spent
-                    ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 8)
+                    ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 8, meaning: "used")
                     usedLine(figures, font: .subheadline)
                 } else {
                     Text("Spent this month").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
@@ -268,6 +268,8 @@ extension CategoryDetailView {
                 BarMark(x: .value("Month", key), y: .value("Spent", figures.byMonth[key] ?? 0), width: .ratio(0.7))
                     .foregroundStyle(key == monthKey ? Theme.spendBar : Theme.spendBar.opacity(0.42))
                     .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .accessibilityLabel(StatementModel.monthTitle(key))
+                    .accessibilityValue("Spent \((figures.byMonth[key] ?? 0).wholeMoney(currency))")
             }
             if figures.budgeted > 0 {
                 RuleMark(y: .value("Budget", figures.budgeted)).foregroundStyle(Theme.warning).lineStyle(StrokeStyle(lineWidth: 1.5))
@@ -294,6 +296,7 @@ extension CategoryDetailView {
         }
         .frame(height: height)
         .accessibilityLabel("Spending by month")
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func legend(_ figures: Figures) -> some View {
@@ -386,7 +389,7 @@ extension CategoryDetailView {
                                 .foregroundStyle(Theme.secondary)
                         }
                         .monospacedDigit()
-                        ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 6)
+                        ProgressLine(value: figures.spent / figures.available, color: statusColor(figures), height: 6, meaning: "used")
                         usedLine(figures, font: .callout)
                     }
                     Card(padding: 12) {

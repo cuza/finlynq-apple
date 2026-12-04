@@ -181,4 +181,11 @@ struct ChartMathTests {
             #expect(abs(positions[index] - target) == best)
         }
     }
+
+    @Test func theChartSummaryNamesTheCurrency() {
+        let summary = TimeSeriesDescriptor.summary([127_925, -3_500_991, -168_326], currency: "INR")
+        let money = { (value: Double) in value.wholeMoney("INR") }
+        #expect(summary == "From \(money(-3_500_991)) to \(money(127_925)), now \(money(-168_326))")
+        #expect(TimeSeriesDescriptor.summary([], currency: "INR") == nil)
+    }
 }

@@ -8,6 +8,7 @@ import SwiftUI
 /// A tag is finished by a comma, Return, picking a suggestion or leaving the field. The tag being typed is also the
 /// last tag of `tags`, so saving mid-word keeps it. The list loads on the field's first focus.
 struct TagsField: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(Session.self) private var session
     @Binding var tags: String
     /// The Mac inspector's smaller chips and drop-down menu.
@@ -52,8 +53,8 @@ struct TagsField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-            HStack(spacing: 10) {
-                label.frame(width: labelWidth, alignment: .leading)
+            AdaptiveStack(spacing: 10) {
+                label.frame(width: typeSize.isAccessibilitySize ? nil : labelWidth, alignment: .leading)
                 box
             }
             .frame(minHeight: rowHeight)
@@ -91,7 +92,7 @@ struct TagsField: View {
 
     private var box: some View {
         let near = Set(near.map(\.typed))
-        return ReviewFlow(spacing: compact ? 4 : 6) {
+        return FlowLayout(spacing: compact ? 4 : 6) {
             ForEach(Array(chips.enumerated()), id: \.offset) { index, tag in
                 chip(tag, warn: near.contains(tag)) { emit(chips.enumerated().filter { $0.offset != index }.map(\.element), draft) }
             }

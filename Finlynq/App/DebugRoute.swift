@@ -343,15 +343,18 @@ extension ShellPlace {
 }
 
 /// The last write fixture mode answered, as a hidden text element (`fixtureLastWrite`) UI tests read to check what a
-/// save sent. "none" before the first write.
+/// save sent. "none" before the first write. UI tests find it through accessibility, so it stays there, but VoiceOver
+/// never lands on it.
 struct FixtureLastWrite: View {
     @Environment(Session.self) private var session
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         if let fixtures = session.api.fixtures {
             Text(fixtures.writes.last?.line ?? "none")
                 .font(.system(size: 1)).opacity(0.01).frame(width: 1, height: 1)
                 .allowsHitTesting(false)
+                .accessibilityHidden(voiceOver)
                 .accessibilityIdentifier("fixtureLastWrite")
         }
     }

@@ -49,21 +49,23 @@ struct MacActivityBar: View {
     private var stepper: some View {
         let latest = ActivityStore.recentMonths()[0]
         return HStack(spacing: 0) {
-            Button { store.month = MonthStepper.step(store.month, by: -1) } label: { chevron("chevron.left") }
+            Button { store.monthFilter = MonthStepper.step(store.month, by: -1) } label: { chevron("chevron.left") }
                 .accessibilityLabel("Previous month")
             Divider()
             Menu {
-                Picker("Month", selection: $store.month) {
-                    ForEach(ActivityStore.recentMonths(), id: \.self) { Text($0.formatted(.dateTime.month(.wide).year())).tag($0) }
+                Picker("Month", selection: $store.monthFilter) {
+                    if !store.search.isEmpty { Text("Past year").tag(Date?.none) }
+                    ForEach(ActivityStore.recentMonths(), id: \.self) { Text(ActivityStore.monthName($0)).tag(Date?.some($0)) }
                 }
                 .pickerStyle(.inline)
             } label: {
-                Text(store.month.formatted(.dateTime.month(.wide).year())).font(.system(size: 13, weight: .semibold))
+                Text(store.monthFilter == nil ? store.monthTitle : ActivityStore.monthName(store.month))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text).padding(.horizontal, 10).frame(height: 26).contentShape(Rectangle())
             }
             .fixedSize()
             Divider()
-            Button { store.month = MonthStepper.step(store.month, by: 1) } label: { chevron("chevron.right") }
+            Button { store.monthFilter = MonthStepper.step(store.month, by: 1) } label: { chevron("chevron.right") }
                 .accessibilityLabel("Next month")
                 .disabled(store.month >= latest)
         }

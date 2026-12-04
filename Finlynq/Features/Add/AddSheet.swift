@@ -16,6 +16,11 @@ struct AddSheet: View {
     /// The sheet's width, nil until measured. An iPad form sheet reports a compact size class too, so the keypad
     /// goes by width, and until then by the window's size class.
     @State private var width: CGFloat?
+    @State private var height: CGFloat?
+    /// The amount grows with Dynamic Type up to 1.6 times, so at accessibility sizes it still fits a phone.
+    @ScaledMetric(relativeTo: .title) private var titleScale: CGFloat = 1
+    private var amountScale: CGFloat { min(titleScale, 1.6) }
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.shellSizeClass) private var sizeClass
 
     /// The number pad, in a phone-width sheet (iPhone, iPhone Duo closed). Wider sheets and the Mac get an amount field.
@@ -66,13 +71,14 @@ struct AddSheet: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        .accessibilityLabel("Type")
                         .accessibilityIdentifier("addKind")
                         if model.kind == .invest {
                             InvestForm(model: model, usesPad: usesPad)
                         } else {
                             amountField
                             if model.kind == .transfer { transferAccounts } else { categoryGrid }
-                            chips
+                            if !chipsOverPad { chips }
                             if !usesPad { PayeeNoteRows(model: model) }
                         }
                     }
@@ -99,7 +105,7 @@ struct AddSheet: View {
             .horizontalBar()
         }
         .presentationBackground(Theme.card)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height }
         // The iPad form sheet is too short for the invest form, which then scrolls its Payee under the button. A full
         // page sheet left 550pt empty under the expense form in portrait, so the page is capped near the invest
         // form's height (iPadPAdd, iPadAdd).
@@ -112,10 +118,10 @@ struct AddSheet: View {
     @ViewBuilder private var amountField: some View {
         if usesPad {
             HStack(alignment: .top, spacing: 2) {
-                Text(currencySymbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(Theme.secondary)
+                Text(currencySymbol).font(.system(size: 30 * amountScale, weight: .semibold)).foregroundStyle(Theme.secondary)
                     .padding(.top, 8)
                 Text(model.amountText.isEmpty ? "0" : model.amountText)
-                    .font(.system(size: 58, weight: .bold)).tracking(-1.7).monospacedDigit()
+                    .font(.system(size: 58 * amountScale, weight: .bold)).tracking(-1.7).monospacedDigit()
                     .foregroundStyle(model.amountText.isEmpty ? Theme.secondary : Theme.text)
                     .accessibilityIdentifier("addAmount")
             }
@@ -123,9 +129,9 @@ struct AddSheet: View {
             .padding(.top, 6).padding(.bottom, 2)
         } else {
             HStack(spacing: 4) {
-                Text(currencySymbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(Theme.secondary)
+                Text(currencySymbol).font(.system(size: 30 * amountScale, weight: .semibold)).foregroundStyle(Theme.secondary)
                 TextField("0.00", text: $model.amountText)
-                    .font(.system(size: 56, weight: .bold)).tracking(-1.7).monospacedDigit()
+                    .font(.system(size: 56 * amountScale, weight: .bold)).tracking(-1.7).monospacedDigit()
                     .textFieldStyle(.plain)
                     .fixedSize()
                     #if os(iOS)
@@ -149,9 +155,11 @@ struct AddSheet: View {
     private var categoryGrid: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !usesPad {
-                Text("Category").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondary)
+                Text("Category").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            // Two columns at accessibility sizes, so the category names fit.
+            let columns = typeSize.isAccessibilitySize ? 2 : 4
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
                 ForEach(displayedCategories) { category in
                     let icon = Icons.category(category)
                     let selected = model.categoryId == category.id
@@ -171,14 +179,13 @@ struct AddSheet: View {
                     CategoryTile(symbol: "magnifyingglass", tint: Theme.inactive, title: "All", selected: false,
                                  dashed: true, height: usesPad ? 66 : 64)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
+                .plainMenu()
+                .accessibilityLabel("All categories")
             }
             // AddPayeeFilled.dc.html: the category a picked payee brought.
             if let payee = model.categoryFilledBy, let name = categories.first(where: { $0.id == model.categoryId })?.displayName {
                 Label("\(name), as last time at \(payee)", systemImage: "checkmark")
-                    .font(.system(size: 13)).foregroundStyle(Theme.secondary).labelStyle(.titleAndIcon)
+                    .font(.footnote).foregroundStyle(Theme.secondary).labelStyle(.titleAndIcon)
             }
         }
     }
@@ -196,7 +203,7 @@ struct AddSheet: View {
 
     /// Account (not for transfers, which pick both above), date and, on iPhone, the payee and note chip.
     private var chips: some View {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
             if model.kind != .transfer {
                 Menu {
                     Picker("Account", selection: $model.accountId) {
@@ -206,9 +213,7 @@ struct AddSheet: View {
                     AddChip(symbol: account == nil ? "creditcard" : nil, text: account?.displayName ?? "Account", large: !usesPad,
                             logo: account.map { AccountLogo($0, size: 20) })
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
+                .plainMenu()
                 .accessibilityLabel("Account: \(account?.displayName ?? "none")")
                 .accessibilityIdentifier("addAccount")
             }
@@ -221,8 +226,12 @@ struct AddSheet: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 12) {
-            if usesPad && model.kind != .invest { AmountPad(onPress: model.press) }
+        VStack(spacing: shortSheet ? 8 : 12) {
+            if usesPad && model.kind != .invest {
+                if chipsOverPad { chips.frame(maxWidth: .infinity, alignment: .leading) }
+                // The keys grow with text up to the first accessibility size, so the pad leaves room for the form.
+                AmountPad(keyHeight: shortSheet ? 40 : 46, onPress: model.press).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
             // Next to the button, so a failed save is always on screen.
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.negative).multilineTextAlignment(.center)
@@ -230,7 +239,7 @@ struct AddSheet: View {
             }
             let enabled = model.canSave && !model.isSaving
             Button { Task { await save() } } label: {
-                Text(buttonTitle).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(buttonTitle).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
             }
             .buttonStyle(PrimaryButtonStyle(height: 54, busy: model.isSaving))
             .disabled(!enabled)
@@ -244,6 +253,12 @@ struct AddSheet: View {
         .frame(maxWidth: .infinity)
         .background(Theme.card)
     }
+
+    /// A sheet under 720pt tall, such as on iPhone Duo's outer display, tightens the pad.
+    private var shortSheet: Bool { (height ?? .infinity) < 720 }
+
+    /// On a short sheet, account, date and payee sit over the pad, so they never scroll under it.
+    private var chipsOverPad: Bool { usesPad && shortSheet }
 
     private var buttonTitle: String {
         if model.kind == .invest { return "Record \(model.operation.rawValue)" }
@@ -262,9 +277,10 @@ struct AddSheet: View {
 
     private func loadQuick() async {
         guard model.kind.categoryType != nil else { return }
-        let since = Calendar.current.date(byAdding: .day, value: -90, to: .now) ?? .now
+        let today = Fixtures.today
+        let since = Calendar.current.date(byAdding: .day, value: -90, to: today) ?? today
         let page = try? await session.api.transactions(.init(startDate: APIDate.string(since), limit: 300))
-        quick = AddModel.quickCategories(recent: page?.data ?? [], all: session.categories, kind: model.kind)
+        quick = AddModel.quickCategories(recent: page?.data ?? [], all: session.categories, kind: model.kind, now: today)
     }
 
     /// Closes the sheet only after the server accepted the entry, then reloads the screens behind it.
@@ -282,10 +298,13 @@ struct AddSheet: View {
 }
 
 /// "Today", "Yesterday" or "Nov 7". The long form adds the date to today and yesterday: "Today, Nov 9".
-func dayLabel(_ date: Date, long: Bool) -> String {
+/// `today` is `Fixtures.today`, the fixture's today in fixture mode.
+func dayLabel(_ date: Date, long: Bool, today: Date = Fixtures.today) -> String {
     let day = date.formatted(.dateTime.month(.abbreviated).day())
     let calendar = Calendar.current
-    let relative = calendar.isDateInToday(date) ? "Today" : calendar.isDateInYesterday(date) ? "Yesterday" : nil
+    let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+    let relative = calendar.isDate(date, inSameDayAs: today) ? "Today"
+        : calendar.isDate(date, inSameDayAs: yesterday) ? "Yesterday" : nil
     guard let relative else { return day }
     return long ? "\(relative), \(day)" : relative
 }
@@ -304,8 +323,8 @@ private struct CategoryTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(tint).frame(height: 20)
-            Text(title).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(tint).frame(minHeight: 20)
+            Text(title).font(.caption.weight(selected ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(selected ? Theme.accent : dashed ? Theme.inactive : Theme.text)
                 .padding(.horizontal, 4)
         }
@@ -337,8 +356,8 @@ struct AddChip: View {
     var body: some View {
         HStack(spacing: 6) {
             if let logo { logo.padding(.leading, -4) }
-            if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)) }
-            Text(text).font(.system(size: large ? 14 : 13, weight: .medium)).lineLimit(1)
+            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
+            Text(text).font((large ? Font.subheadline : .footnote).weight(.medium)).lineLimit(1)
         }
         .foregroundStyle(secondary ? Theme.inactive : Theme.text)
         .padding(.horizontal, large ? 14 : 12)
@@ -381,19 +400,17 @@ struct AddAccountRow: View {
                     IconTile(symbol: "building.columns.fill", size: 34)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                    Text(account?.displayName ?? "Choose").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(title).font(.caption).foregroundStyle(Theme.secondary)
+                    Text(account?.displayName ?? "Choose").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
                 }
                 Spacer(minLength: 8)
-                if let trailing { Text(trailing).font(.system(size: 13)).foregroundStyle(Theme.secondary) }
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.secondary)
+                if let trailing { Text(trailing).font(.footnote).foregroundStyle(Theme.secondary) }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
             }
             .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .plainMenu()
         .accessibilityLabel("\(title): \(account?.displayName ?? "none")")
     }
 }
@@ -401,15 +418,18 @@ struct AddAccountRow: View {
 /// Shows a graphical date picker in a popover when tapped.
 struct AddDateButton<Label: View>: View {
     @Binding var date: Date
+    /// The spoken name: "Date", or "From" and "To" for a range.
+    var title = "Date"
+    var range: ClosedRange<Date> = .distantPast ... .distantFuture
     @ViewBuilder let label: Label
     @State private var open = false
 
     var body: some View {
         Button { open = true } label: { label }
             .buttonStyle(.plain)
-            .accessibilityLabel("Date: \(dayLabel(date, long: true))")
+            .accessibilityLabel("\(title): \(dayLabel(date, long: true))")
             .popover(isPresented: $open) {
-                DatePicker("Date", selection: $date, displayedComponents: .date)
+                DatePicker(title, selection: $date, in: range, displayedComponents: .date)
                     .datePickerStyle(.graphical)
                     .labelsHidden()
                     .frame(width: 320)

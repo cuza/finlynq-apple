@@ -156,18 +156,18 @@ extension BillsView {
         let count = active(data).count
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
+                AdaptiveStack(alignment: .top) {
                     figure("Per month", monthly.wholeMoney(currency))
                     figure("Per year", (monthly * 12).wholeMoney(currency))
                 }
                 Divider()
-                HStack {
+                AdaptiveStack {
                     Text("\(count) \(count == 1 ? "bill" : "bills") tracked" + loanPayments(data))
                     Spacer()
                     let next = Text(next30Days(data).money(currency, cents: !padWide)).fontWeight(.semibold).foregroundStyle(Theme.text)
                     Text("Next 30 days \(next)")
                 }
-                .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                .font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(2).minimumScaleFactor(0.8)
             }
         }
     }
@@ -186,14 +186,14 @@ extension BillsView {
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 figure("Per month", monthly.wholeMoney(currency))
-                HStack {
+                AdaptiveStack {
                     let year = Text((monthly * 12).wholeMoney(currency)).fontWeight(.semibold).foregroundStyle(Theme.text)
                     Text("Per year \(year)")
                     Spacer()
                     Text("\(count) \(count == 1 ? "bill" : "bills") tracked")
                 }
                 Divider()
-                HStack {
+                AdaptiveStack {
                     Text("Next 30 days")
                     Spacer()
                     Text(next30Days(data).money(currency)).fontWeight(.semibold).foregroundStyle(Theme.text)
@@ -206,7 +206,7 @@ extension BillsView {
     private func figure(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
-            Text(value).font(.system(size: 34, weight: .bold)).foregroundStyle(Theme.text).monospacedDigit()
+            Text(value).font(.largeTitle.bold()).foregroundStyle(Theme.text).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -342,11 +342,15 @@ extension BillsView {
             IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(suggestion.payee).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                let cost = "\(amount.money(suggestion.avgAmountDisplay == nil ? suggestion.currency : currency)) \(suggestion.frequency)"
-                // The count drops off when the line doesn't fit beside Track and the × button.
+                let code = suggestion.avgAmountDisplay == nil ? suggestion.currency : currency
+                let cost = "\(amount.money(code)) \(BillPane.per(suggestion.frequency))"
+                // The count drops off, then the cents, when the line doesn't fit beside Track and the × button, so the
+                // frequency always shows.
                 ViewThatFits(in: .horizontal) {
                     Text("\(cost) \u{00B7} seen \(suggestion.count) times")
                     Text(cost)
+                    Text("\(amount.wholeMoney(code)) \(BillPane.per(suggestion.frequency))")
+                    Text(amount.wholeMoney(code) + BillPane.shortPer(suggestion.frequency))
                 }
                 .lineLimit(1).font(.subheadline).foregroundStyle(Theme.secondary)
             }
@@ -386,6 +390,7 @@ private struct BillRow: View {
     let amount: String
     let secondary: String?
     let chevron: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Spacing is set per gap, not on the stack, so the spacer adds no extra 14pt on each side and "Nov 10 · Visa
     /// Rewards" fits beside "US$16.49 · tomorrow" in iPad landscape's 410pt column (iPadBills.dc.html).
@@ -393,16 +398,19 @@ private struct BillRow: View {
         HStack(spacing: 0) {
             IconTile(symbol: icon.symbol, tint: icon.tint, background: icon.tint.opacity(0.14), size: 34)
                 .padding(.trailing, 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.85)
+            // At accessibility sizes the amount goes under the name, so neither truncates nor splits.
+            AdaptiveStack(spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    Text(detail).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                }
+                Spacer(minLength: 12)
+                VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                    Text(amount).font(.body.weight(.semibold)).foregroundStyle(Theme.text).monospacedDigit()
+                    if let secondary { Text(secondary).font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit() }
+                }
+                .amountFit()
             }
-            Spacer(minLength: 12)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(amount).font(.body.weight(.semibold)).foregroundStyle(Theme.text).monospacedDigit()
-                if let secondary { Text(secondary).font(.subheadline).foregroundStyle(Theme.secondary).monospacedDigit() }
-            }
-            .fixedSize()
             if chevron {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
                     .padding(.leading, 12)

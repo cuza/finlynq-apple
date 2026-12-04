@@ -35,6 +35,7 @@ struct HomeAttentionTests {
         #expect(items.map(\.title) == ["Dining is \(yen(50)) over", "Groceries is at 90%"])
         #expect(items[0].subtitle == "\(yen(450)) spent of \(yen(400))")
         #expect(items[0].kind == .budgetWarning(categoryName: "Dining", percent: 112, left: -50))
+        #expect(items.map(\.route) == [.category(1), .category(2)], "a warning opens its category")
     }
 
     @Test func theTrailingFormMovesTheAmountToTheEnd() throws {

@@ -23,4 +23,11 @@ struct CategoryBarTests {
     @Test func negativeAmountsClampToZero() {
         #expect(CategoryBar.fractions([-50, 100], total: 200) == [0, 0.5])
     }
+
+    @Test @MainActor func voiceOverHearsTheCurrency() {
+        let segments: [CategoryBar.Segment] = [.init(id: "h", label: "Housing", amount: 15_061, color: .blue),
+                                               .init(id: "f", label: "Food", amount: 27_220.4, color: .red)]
+        let spoken = CategoryBar.spoken(segments, currency: "INR")
+        #expect(spoken == "Housing \(15_061.0.wholeMoney("INR")), Food \(27_220.4.wholeMoney("INR"))")
+    }
 }

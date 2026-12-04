@@ -401,7 +401,7 @@ struct CategoryEditorSheet: View {
                     Picker("Type", selection: $draft.type) {
                         ForEach(CategoryDraft.types, id: \.0) { Text($0.1).tag($0.0) }
                     }
-                    .pickerStyle(.segmented).labelsHidden()
+                    .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Type")
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }

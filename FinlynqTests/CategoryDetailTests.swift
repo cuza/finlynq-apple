@@ -115,4 +115,16 @@ struct CategoryDetailTests {
         #expect(try offer(budgeted: "null", average: "0") == nil)
         #expect(try offer(budgeted: "null", average: "null") == nil)
     }
+
+    /// "Use 3-month average" offers the average of the three months before this one, as the category's chart draws them.
+    @Test func theOfferedAverageIsTheThreeMonthsBefore() async throws {
+        let api = APIClient(baseURL: URL(string: "https://fixtures.invalid")!, fixtures: FixtureServer(set: "1"))
+        let budget = try await api.budgetMonth("2026-11")
+        let trends = try await api.trends(from: "2025-12-01", to: "2026-11-30")
+        let groceries = try #require(budget.spending.flatMap(\.lines).first { $0.categoryId == 8486 })
+        let periods = try #require(trends.expenses.first { $0.categoryId == 8486 }).periods
+        let average = ["2026-08", "2026-09", "2026-10"].reduce(0) { $0 + (periods[$1] ?? 0) } / 3
+        #expect(abs((groceries.average3 ?? 0) - average) < 0.01)
+        #expect(groceries.average3 != groceries.actual, "not this month's spending")
+    }
 }

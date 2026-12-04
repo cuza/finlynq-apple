@@ -48,7 +48,7 @@ struct HomeCardHeader: View {
     let layout: HomeLayout
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        AdaptiveStack(alignment: .firstTextBaseline) {
             Text(title).font(layout.titleFont).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
             Spacer()
             if let detail {
@@ -83,14 +83,16 @@ struct HeadlineMoney: View {
     let amount: Double
     let currency: String?
     let size: CGFloat
+    /// Grows `size` with Dynamic Type, so the figure never sits smaller than its label.
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
 
     var body: some View {
         let text = MoneyText.format(amount, currency: currency)
         let separator = Locale.current.decimalSeparator ?? "."
         let split = text.range(of: separator, options: .backwards)?.lowerBound ?? text.endIndex
         Text("\(Text(text[..<split]))\(Text(text[split...]).foregroundStyle(Theme.secondary.opacity(0.75)))")
-            .font(.system(size: size, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
-            .minimumScaleFactor(0.6).lineLimit(1)
+            .font(.system(size: size * scale, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
+            .minimumScaleFactor(0.4).lineLimit(1)
     }
 }
 
@@ -130,7 +132,7 @@ struct NetWorthCard: View {
     private var phone: some View {
         Card(padding: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                AdaptiveStack {
                     Text("Net worth").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
                     Spacer()
                     if let change = HomeModel.monthChange(data.history, today: data.today) {
@@ -278,7 +280,7 @@ struct PeriodPicker: View {
         Picker("Period", selection: $period) {
             ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
         }
-        .pickerStyle(.segmented).labelsHidden()
+        .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Period")
     }
 }
 

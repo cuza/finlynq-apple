@@ -44,7 +44,8 @@ final class AddModel {
     var sharesText = ""
     var priceText = ""
     var feesText = ""
-    var date = Date()
+    /// Today: the fixture's today in fixture mode, so a new entry lands among the fixture rows.
+    var date = Fixtures.today
     var payee = ""
     var note = ""
     /// The payee suggestions, loaded on the Payee field's first focus and kept for the sheet.

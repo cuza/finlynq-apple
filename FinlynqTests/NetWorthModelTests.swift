@@ -21,6 +21,14 @@ struct NetWorthModelTests {
         #expect(months[0].debts == 2)
     }
 
+    @Test func theSplitWaitsForTheAccounts() throws {
+        let series = [point("2026-11-09", asset: 10, debt: -4)]
+        let accounts = try JSONDecoder().decode([Account].self, from: #require(Fixtures.data(for: "/api/accounts", set: "1")))
+        #expect(NetWorthModel.waitsForAccounts(series, accounts: []))
+        #expect(!NetWorthModel.waitsForAccounts(series, accounts: accounts))
+        #expect(!NetWorthModel.waitsForAccounts([], accounts: []), "no history shows its empty state")
+    }
+
     @Test func splitCountsDebtsAsAmountOwed() {
         #expect(NetWorthModel.split(point("2026-11-09", asset: 10, debt: -4), liabilities: [2]) == .init(assets: 10, debts: 4))
     }

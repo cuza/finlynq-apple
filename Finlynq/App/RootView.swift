@@ -14,19 +14,19 @@ struct RootView: View {
     @State private var routeTab: Tab?
     @State private var place = ShellPlace()
     @State private var editor: ShellEditor?
-    /// Editor sheets opened from inside the iPhone Settings sheet (Import on Activity after "Show transactions").
-    /// The root host can't present while the Settings sheet is up, so that sheet has its own.
+    /// The iPad sidebar widens with Dynamic Type, up to 420pt, so names don't split mid-word.
+    @ScaledMetric(relativeTo: .body) private var sidebarWidth: CGFloat = 280
+    /// Editor sheets opened from inside the iPhone Settings sheet (Import on Activity after "Show transactions"),
+    /// which can't use the root host's while it is up.
     @State private var settingsEditor: ShellEditor?
     /// Activity's search, filters and rows, shared by its tab and its sidebar page.
     @State private var activity = ActivityStore()
     @Environment(Session.self) private var session
     @State private var review = ReviewStatus()
     @State private var showAdd = false
-    /// The shell on screen: tabs (true) or sidebar. It follows the size class only after the place is handed over,
-    /// so the old shell's stacks are still there to read from.
+    /// Tabs (true) or sidebar. It follows the size class only after the place is handed over, so the old stacks remain.
     @State private var showsTabs: Bool?
-    /// The Mac's detail column is `.wide` with the sidebar showing, so Debts lays out its loans beside the list.
-    @State private var detailWide = false
+    @State private var detailWide = false // The Mac's detail column is `.wide` with the sidebar, for Debts' side list.
 
     enum Tab: String, CaseIterable {
         case home = "Home", activity = "Activity", plan = "Plan", wealth = "Wealth", insights = "Insights"
@@ -80,7 +80,7 @@ struct RootView: View {
             let activity = ActivityStore()
             activity.showsCalendar = route.name == "calendar" || route.calendarDay != nil
             if let day = route.calendarDay {
-                activity.month = Calendar(identifier: .gregorian).dateInterval(of: .month, for: day)?.start ?? activity.month
+                activity.monthFilter = Calendar(identifier: .gregorian).dateInterval(of: .month, for: day)?.start ?? activity.month
             }
             _activity = State(initialValue: activity)
         }
@@ -161,8 +161,11 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: tab) {
             ForEach(Tab.allCases, id: \.self) { item in
-                SwiftUI.Tab(item.rawValue, systemImage: item.symbol, value: item) { page(item) }
-                    .badge(item == .activity ? review.count : 0)
+                // The icon is named after the tab, so VoiceOver never reads a bare symbol name.
+                SwiftUI.Tab(value: item) { page(item) } label: {
+                    Label { Text(item.rawValue) } icon: { Image(systemName: item.symbol).accessibilityLabel(item.rawValue) }
+                }
+                .badge(item == .activity ? review.count : 0)
             }
         }
         .sheet(isPresented: $place.showsSettings) {
@@ -202,33 +205,37 @@ struct RootView: View {
 
     private var split: some View {
         NavigationSplitView {
-            List(selection: sidebarSelection) {
-                row("Home", Tab.home.symbol, .route(.home))
-                row("Activity", Tab.activity.symbol, .route(.activity), count: review.count)
-                Section("Plan") {
-                    row("Budget", "chart.bar.doc.horizontal", .route(.budget))
-                    row("Bills", "calendar", .route(.bills))
-                    row("Goals", "target", .route(.goals))
+            ScrollViewReader { proxy in
+                List(selection: sidebarSelection) {
+                    row("Home", Tab.home.symbol, .route(.home))
+                    row("Activity", Tab.activity.symbol, .route(.activity), count: review.count)
+                    Section("Plan") {
+                        row("Budget", "chart.bar.doc.horizontal", .route(.budget))
+                        row("Bills", "calendar", .route(.bills))
+                        row("Goals", "target", .route(.goals))
+                    }
+                    Section("Wealth") {
+                        row("Accounts", "building.columns", .route(.accounts))
+                        row("Investments", "chart.line.uptrend.xyaxis", .route(.investments))
+                        row("Debts", "creditcard", .route(.debts))
+                    }
+                    row("Insights", Tab.insights.symbol, .route(.insights))
+                    #if os(macOS)
+                    SidebarAccounts()
+                    #else
+                    // The Mac has a Settings window (Command-comma) instead.
+                    Section { row("Settings", "gearshape", .settings) }
+                    #endif
                 }
-                Section("Wealth") {
-                    row("Accounts", "building.columns", .route(.accounts))
-                    row("Investments", "chart.line.uptrend.xyaxis", .route(.investments))
-                    row("Debts", "creditcard", .route(.debts))
-                }
-                row("Insights", Tab.insights.symbol, .route(.insights))
-                #if os(macOS)
-                SidebarAccounts()
-                #else
-                // The Mac has a Settings window (Command-comma) instead.
-                Section { row("Settings", "gearshape", .settings) }
-                #endif
+                // The picked row scrolls clear of the floating Search field on a short sidebar (iPhone Duo open).
+                .onChange(of: place.sidebar, initial: true) { withAnimation { proxy.scrollTo(place.sidebar, anchor: .center) } }
             }
             #if os(macOS)
             .navigationSplitViewColumnWidth(Self.macSidebarWidth)
             #else
             .navigationTitle("Finlynq")
             .searchable(text: $activity.search, placement: .sidebar, prompt: "Search")
-            .navigationSplitViewColumnWidth(280)
+            .navigationSplitViewColumnWidth(min(sidebarWidth, 420))
             #endif
         } detail: {
             NavigationStack(path: detailPath) {
@@ -327,7 +334,7 @@ struct RootView: View {
             activity.categoryId = nil
             activity.uncategorizedOnly = false
             activity.showsCalendar = false
-            activity.month = Calendar(identifier: .gregorian).dateInterval(of: .month, for: row.day)?.start ?? activity.month
+            activity.monthFilter = Calendar(identifier: .gregorian).dateInterval(of: .month, for: row.day)?.start ?? activity.month
             activity.selected = id
             activity.selection = [id]
             openSidebarPage(.activity)
@@ -352,11 +359,18 @@ struct RootView: View {
     }
 
     private var addButton: some View { ShellAddButton() }
+}
 
-    /// A sidebar row. `count` shows as the row's badge (the Activity review count). The tag is the outermost
-    /// modifier, so List selection finds it; a `.badge` after `.tag` hid the Activity row's selection.
+extension RootView {
+    /// A sidebar row. `count` shows as the row's badge (the Activity review count). The tag is the outermost modifier,
+    /// so List selection finds it; a `.badge` after `.tag` hid the Activity row's selection. VoiceOver reads one button.
     private func row(_ title: String, _ symbol: String, _ item: SidebarItem, count: Int = 0) -> some View {
-        Label(title, systemImage: symbol).badge(count).tag(item)
+        Label { Text(title).lineLimit(1).minimumScaleFactor(0.6) } icon: { Image(systemName: symbol).accessibilityHidden(true) }
+            .badge(count)
+            .id(item)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(place.sidebar == item ? [.isButton, .isSelected] : .isButton)
+            .tag(item)
     }
 }
 

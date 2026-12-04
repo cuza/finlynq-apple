@@ -100,10 +100,19 @@ struct InsightsModel {
     }
 
     /// The net worth points inside the period, and "since May 2026" when the history starts after the period does.
+    /// The period's change counts from the day before it starts (October 31 for November), as the Net worth page and
+    /// Home do, so that point leads the list when the history has one within a month. A period that runs to today keeps
+    /// the history's latest point even when it is dated later.
     func netWorth(_ series: [NetWorthHistory.Point]) -> (points: [NetWorthHistory.Point], since: String?) {
         let (start, end) = periodBounds
-        let points = series.filter { $0.date >= start && $0.date <= end }
-        guard let first = points.first, first.date.prefix(7) > start.prefix(7) else { return (points, nil) }
+        let open = end >= APIDate.string(today)
+        var points = series.filter { $0.date >= start && (open || $0.date <= end) }
+        guard let first = points.first else { return (points, nil) }
+        let monthBefore = Self.calendar.date(byAdding: .month, value: -1, to: APIDate.parse(start) ?? today) ?? today
+        if let base = series.last(where: { $0.date < start }), base.day >= monthBefore {
+            points.insert(base, at: 0)
+        }
+        guard first.date.prefix(7) > start.prefix(7) else { return (points, nil) }
         return (points, "since \(first.day.monthYear)")
     }
 

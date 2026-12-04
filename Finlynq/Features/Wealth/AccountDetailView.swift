@@ -166,7 +166,7 @@ struct AccountDetailView: View {
             Text("1Y").tag("1y")
             Text("All").tag("all")
         }
-        .pickerStyle(.segmented).labelsHidden()
+        .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Period")
     }
 
     /// One card split by a divider on iPhone; two tiles side by side on wider columns (iPadPAccount.dc.html).
@@ -323,7 +323,7 @@ struct BalanceCheckCard: View {
                     line(check.anchorDate.map { "Bank says, \($0.monthDay) statement" } ?? "Bank says", bank)
                 } else {
                     Text("Import a statement with a closing balance to check this account against the bank.")
-                        .font(.subheadline).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(Self.detailFont).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let system = check.systemSideLatest {
                     Divider()
@@ -369,7 +369,16 @@ struct BalanceCheckCard: View {
             Spacer()
             Text(MoneyText.format(amount, currency: check.currency ?? currency)).fontWeight(.semibold).monospacedDigit()
         }
-        .font(.subheadline)
+        .font(Self.detailFont)
+    }
+
+    /// Smaller under the title on iPhone and iPad; body size on the Mac, like the panel cards beside it.
+    private static var detailFont: Font {
+        #if os(macOS)
+        .body
+        #else
+        .subheadline
+        #endif
     }
 }
 

@@ -38,12 +38,13 @@ struct BudgetCard: View {
         let title = today.formatted(.dateTime.month(.wide)) + " budget"
         if let budget, budget.summary.plannedSpending > 0 {
             let summary = budget.summary
-            let planned = summary.plannedSpending
+            // Budgets plus money carried in, the total "left" is worked out from.
+            let available = budget.spendingTotal.available
             let left = budget.spendingTotal.remaining
             let groupRows = rows
             VStack(alignment: .leading, spacing: layout == .mac ? 12 : 10) {
                 HomeCardHeader(
-                    title: title, detail: "\(summary.spent.wholeMoney(currency)) of \(planned.wholeMoney(currency))", layout: layout
+                    title: title, detail: "\(summary.spent.wholeMoney(currency)) of \(available.wholeMoney(currency))", layout: layout
                 )
                 if portrait {
                     portraitHeadline(left: left)
@@ -52,12 +53,12 @@ struct BudgetCard: View {
                 }
                 CategoryBar(
                     segments: groupRows.map { .init(id: $0.id, label: $0.slice.name, amount: $0.slice.spent, color: $0.color) },
-                    total: planned, height: layout == .phone ? 8 : 10
+                    total: available, height: layout == .phone ? 8 : 10, currency: currency
                 )
                 switch layout {
                 case .phone:
-                    // The legend wraps to two lines when it doesn't fit beside "left".
-                    HStack(alignment: .lastTextBaseline, spacing: 8) {
+                    // The legend wraps when it doesn't fit beside "left"; at accessibility sizes "left" goes under it.
+                    AdaptiveStack(alignment: .lastTextBaseline, spacing: 8) {
                         legend(groupRows)
                         Spacer(minLength: 0)
                         leftText(left).font(.caption.weight(.semibold)).fixedSize()
@@ -126,25 +127,14 @@ struct BudgetCard: View {
         RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
     }
 
-    /// Every slice's swatch and name, on one line when it fits, else on two.
+    /// Every slice's swatch and name, wrapping onto as many lines as it needs.
     private func legend(_ rows: [Row]) -> some View {
-        let half = (rows.count + 1) / 2
-        return ViewThatFits(in: .horizontal) {
-            legendLine(rows[...])
-            VStack(alignment: .leading, spacing: 4) {
-                legendLine(rows[..<half])
-                legendLine(rows[half...])
+        FlowLayout(spacing: layout == .pad ? 14 : 10) {
+            ForEach(rows) { row in
+                HStack(spacing: 5) { swatch(row.color); Text(row.slice.name) }
             }
         }
         .font(.caption).foregroundStyle(Theme.secondary)
-    }
-
-    private func legendLine(_ rows: ArraySlice<Row>) -> some View {
-        HStack(spacing: layout == .pad ? 14 : 10) {
-            ForEach(rows) { row in
-                HStack(spacing: 5) { swatch(row.color); Text(row.slice.name) }.fixedSize()
-            }
-        }
     }
 
     private func macRows(_ rows: [Row], left: Double) -> some View {

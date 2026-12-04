@@ -120,14 +120,17 @@ struct InsightsModelTests {
         let days = ["2025-11-09", "2026-01-01", "2026-09-01", "2026-10-31", "2026-11-01", "2026-11-09"]
         let json = "[" + days.enumerated().map { #"{"date":"\#($1)","value":\#($0)}"# }.joined(separator: ",") + "]"
         let series = try JSONDecoder().decode([NetWorthHistory.Point].self, from: Data(json.utf8))
-        #expect(model(.month).netWorth(series).points.map(\.date) == ["2026-11-01", "2026-11-09"])
-        #expect(model(.threeMonths).netWorth(series).points.first?.date == "2026-09-01")
+        #expect(model(.month).netWorth(series).points.map(\.date) == ["2026-10-31", "2026-11-01", "2026-11-09"],
+                "November's change counts from October 31, as on the Net worth page")
+        #expect(model(.threeMonths).netWorth(series).points.first?.date == "2026-09-01", "no point within a month before")
         #expect(model(.year).netWorth(series).points.first?.date == "2026-01-01")
         #expect(model(.month).netWorth(series).since == nil)
         let young = Array(series.suffix(2))
         #expect(model(.year).netWorth(young).since == "since \(day(2026, 11, 1).monthYear)")
         let past = model(.custom, custom: (day(2026, 9, 1), day(2026, 10, 31)))
         #expect(past.netWorth(series).points.map(\.date) == ["2026-09-01", "2026-10-31"], "a custom end trims the tail")
+        let later = try JSONDecoder().decode([NetWorthHistory.Point].self, from: Data(#"[{"date":"2026-11-10","value":9}]"#.utf8))
+        #expect(model(.month).netWorth(series + later).points.last?.date == "2026-11-10", "a period to today keeps the latest point")
         #expect(past.netWorthRequest == "1y")
         #expect(model(.custom, custom: (day(2025, 1, 1), day(2025, 6, 1))).netWorthRequest == "all")
         #expect(model(.year).netWorthRequest == "1y")

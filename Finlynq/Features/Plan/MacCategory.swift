@@ -87,7 +87,7 @@ struct MacCategory: View {
             Text(abs(left).wholeMoney(currency)).font(.system(size: 30, weight: .bold)).monospacedDigit()
                 .foregroundStyle(left >= 0 ? Theme.text : Theme.negative)
             HStack(spacing: 8) {
-                ProgressLine(value: used, color: page.statusColor(figures), height: 8)
+                ProgressLine(value: used, color: page.statusColor(figures), height: 8, meaning: "used")
                 Text(used.formatted(.percent.precision(.fractionLength(0)))).fontWeight(.semibold).monospacedDigit()
             }
             Text(spent + rest).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)

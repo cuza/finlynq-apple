@@ -19,6 +19,11 @@ nonisolated enum NetWorthModel {
 
     private static let calendar = Calendar(identifier: .gregorian)
 
+    /// The history arrived before the session's accounts, which say which members are debts.
+    static func waitsForAccounts(_ series: [NetWorthHistory.Point], accounts: [Account]) -> Bool {
+        accounts.isEmpty && series.contains { !($0.members ?? []).isEmpty }
+    }
+
     static func split(_ point: NetWorthHistory.Point, liabilities: Set<Int>) -> Split {
         let members = point.members ?? []
         return Split(
@@ -85,7 +90,10 @@ struct NetWorthView: View {
             try await session.api.netWorthHistory(period: HomeModel.requestPeriod(period))
         } content: { history in
             let series = HomeModel.trim(history.series, period: period, today: Fixtures.today)
-            if usesWideLayout {
+            if NetWorthModel.waitsForAccounts(series, accounts: session.accounts) {
+                // Without the accounts every member counts as an asset, so assets would read as net worth and debts 0.
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if usesWideLayout {
                 MacNetWorth(page: self, series: series)
             } else {
                 content(series)
@@ -130,7 +138,7 @@ struct NetWorthView: View {
                     // iPadPNetWorth.dc.html: a segmented period row.
                     PeriodPicker(period: $period)
                 } else {
-                    HStack(spacing: 8) {
+                    FlowLayout(spacing: 8) {
                         ForEach([("6m", "6M"), ("1y", "1Y"), ("all", "All")], id: \.0) { value, title in
                             FilterChip(title: title, active: period == value) { period = value }
                         }
@@ -201,7 +209,7 @@ struct NetWorthView: View {
                                 + spanText(series),
                                isUp: change.amount >= 0)
                 }
-                HStack {
+                AdaptiveStack {
                     Text("Today").font(.subheadline.weight(.medium)).foregroundStyle(Theme.secondary)
                     Spacer()
                     if width == .compact { change }
@@ -214,7 +222,7 @@ struct NetWorthView: View {
                                 yAxis: .leading(4), currency: currency, smooth: true, fillOpacity: 0.08)
                     .accessibilityLabel("Net worth over time")
                 Divider()
-                HStack(alignment: .top) {
+                AdaptiveStack(alignment: .top) {
                     figure("Assets", Theme.accent, now.assets.wholeMoney(currency),
                            detail: HomeModel.signedChange(now.assets - then.assets, percent: nil, currency: currency),
                            color: now.assets >= then.assets ? Theme.positive : Theme.negative)
@@ -231,7 +239,7 @@ struct NetWorthView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2).fill(swatch).frame(width: 8, height: 8); Text(label) }
                 .font(.footnote).foregroundStyle(Theme.secondary)
-            Text(value).font(.title3.weight(.bold)).foregroundStyle(Theme.text).monospacedDigit()
+            Text(value).font(.title3.weight(.bold)).foregroundStyle(Theme.text).monospacedDigit().amountFit()
             Text(detail).font(.footnote.weight(.semibold)).foregroundStyle(color).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

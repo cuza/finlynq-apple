@@ -185,8 +185,14 @@ struct PageChrome: ViewModifier {
 }
 
 extension View {
-    /// A menu that draws only its label, without the button chrome or tint.
-    func plainMenu() -> some View { menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden) }
+    /// A menu that draws only its label, without the button chrome or tint. VoiceOver reads it as one element: a menu
+    /// with a custom label otherwise also exposes its inner button, unlabeled.
+    func plainMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).accessibilityElement(children: .combine)
+    }
+
+    /// A toggle VoiceOver reads once, as a labeled switch, without the unlabeled switch inside it.
+    func singleSwitch() -> some View { accessibilityElement(children: .combine) }
 }
 
 /// Loads a transaction by id for routes that carry only the id, and reloads it after an edit.

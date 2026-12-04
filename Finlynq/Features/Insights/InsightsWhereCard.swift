@@ -8,6 +8,7 @@ struct InsightsWhereCard: View {
     let insights: InsightsView
     let data: InsightsView.Data
     let style: Style
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var table: Bool { style == .table }
     /// iPad landscape's half-width card fits the four columns at the design's 15pt; the Mac's body is already 13pt.
     private var rowFont: Font {
@@ -44,7 +45,7 @@ struct InsightsWhereCard: View {
                     Text("No spending in this period.").font(.subheadline).foregroundStyle(Theme.secondary)
                 } else {
                     CategoryBar(segments: rows.map { .init(id: $0.id, label: $0.name, amount: $0.amount, color: $0.color) },
-                                total: total, height: 12)
+                                total: total, height: 12, currency: insights.currency)
                     if table {
                         HStack {
                             Text("Category").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
@@ -68,7 +69,12 @@ struct InsightsWhereCard: View {
         let color = row.change.map { abs($0) < 0.05 ? Theme.secondary : $0 > 0 ? Theme.warning : Theme.positive } ?? Theme.secondary
         return NavigationLink(value: insights.route(row)) {
             HStack(spacing: 10) {
-                if style == .list { listLine(row, total: total, color: color) } else { columns(row, total: total, color: color) }
+                // The column rows have no room for a name at accessibility sizes; the list stacks it over the amount.
+                if style == .list || typeSize.isAccessibilitySize {
+                    listLine(row, total: total, color: color)
+                } else {
+                    columns(row, total: total, color: color)
+                }
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
                     .frame(width: 10)
             }
@@ -84,13 +90,16 @@ struct InsightsWhereCard: View {
         let usual = row.change.map { Text(" \u{00B7} ") + Text(StatementModel.usualLabel($0)).foregroundStyle(color) } ?? Text("")
         return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 3).fill(row.color).frame(width: 12, height: 12)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                Text("\(share)\(usual)").font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
+            AdaptiveStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.name).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                    Text("\(share)\(usual)").font(.subheadline).foregroundStyle(Theme.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(row.amount.wholeMoney(insights.currency)).font(.body.weight(.bold)).foregroundStyle(Theme.text)
+                    .monospacedDigit().amountFit()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(row.amount.wholeMoney(insights.currency)).font(.body.weight(.bold)).foregroundStyle(Theme.text)
-                .monospacedDigit().fixedSize()
         }
         .padding(.vertical, 9)
     }

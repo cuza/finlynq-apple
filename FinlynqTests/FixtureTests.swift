@@ -178,7 +178,7 @@ struct FixtureTests {
         let data = try #require(Fixtures.data(for: "/api/budgets/month"))
         let lines = try JSONDecoder().decode(Envelope<BudgetMonth>.self, from: data).data.spending.flatMap(\.lines)
         let dining = try #require(lines.first { $0.name == "Dining" })
-        #expect(dining.carriedIn == 1200 && dining.remaining == dining.available - dining.actual && dining.remaining == 1914)
+        #expect(dining.carriedIn == 1200 && dining.remaining == dining.available - dining.actual && dining.remaining == 1915)
         // Entertainment has no budget this month, only money carried in.
         let entertainment = try #require(lines.first { $0.name == "Entertainment" })
         #expect(entertainment.budgeted == nil && entertainment.isBudgeted && entertainment.remaining == 400)

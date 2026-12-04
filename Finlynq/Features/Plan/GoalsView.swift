@@ -181,6 +181,7 @@ enum GoalStyle {
 
 struct GoalCard: View {
     let goal: Goal
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// Other goals counting the same account's money.
     var sharing: [Goal] = []
     /// Outlined in the accent, for the goal shown beside the list.
@@ -198,15 +199,16 @@ struct GoalCard: View {
         Card(padding: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 14) {
-                    IconTile(symbol: icon.symbol, tint: icon.color, background: icon.tint, size: 36)
+                    // The icon gives its room to the name at accessibility sizes, so words don't split.
+                    if !typeSize.isAccessibilitySize { IconTile(symbol: icon.symbol, tint: icon.color, background: icon.tint, size: 36) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(goal.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text(GoalStyle.subtitle(goal)).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
+                        Text(goal.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                        Text(GoalStyle.subtitle(goal)).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                AdaptiveStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(amounts.current.wholeMoney(amounts.currency)).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
                     let label = goal.isGrowth ? "grown of" : GoalModel.isDebt(goal) ? "paid of" : "of"
                     Text("\(label) \(amounts.target.wholeMoney(amounts.currency))")
@@ -215,16 +217,16 @@ struct GoalCard: View {
                     Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.body.weight(.bold)).foregroundStyle(Theme.text)
                 }
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                ProgressLine(value: fraction, color: icon.color, height: 8)
+                ProgressLine(value: fraction, color: icon.color, height: 8, meaning: "saved")
                 Divider().padding(.vertical, 2)
                 // Goals.dc.html: what it needs a month by its date, or what remains with a prompt for a date.
                 if let deadline, let needed {
-                    HStack(alignment: .top) {
+                    AdaptiveStack(alignment: .top) {
                         stat("Needed", "\(needed.wholeMoney(amounts.currency)) / month")
                         stat("Target date", deadline.formatted(.dateTime.month(.abbreviated).year()))
                     }
                 } else {
-                    HStack(alignment: .top) {
+                    AdaptiveStack(alignment: .top) {
                         stat("Remaining", remaining.wholeMoney(amounts.currency))
                         stat("Target date", "Set a date", color: Theme.accent)
                     }
@@ -248,7 +250,7 @@ struct GoalCard: View {
     private func stat(_ label: String, _ value: String, color: Color = Theme.text) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.footnote).foregroundStyle(Theme.secondary)
-            Text(value).font(.body.weight(.bold)).foregroundStyle(color).monospacedDigit().fixedSize()
+            Text(value).font(.body.weight(.bold)).foregroundStyle(color).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

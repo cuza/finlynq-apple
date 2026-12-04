@@ -50,8 +50,20 @@ nonisolated enum Fixtures {
         switch path {
         case "/api/transactions": return try transactions(data, query: query)
         case "/api/transactions/splits": return try splits(data, query: query)
+        case "/api/reconcile/balance-summary": return try balanceSummary(data, query: query)
         default: return data
         }
+    }
+
+    /// `GET /api/reconcile/balance-summary?accountId=`: the file's check for its own account, and no statement for
+    /// any other, as the server answers an account without one.
+    static func balanceSummary(_ data: Data, query: [String: String]) throws -> Data {
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let summary = envelope["data"] as? [String: Any], let id = query["accountId"],
+              (summary["accountId"] as? NSNumber)?.stringValue != id else { return data }
+        let none: [String: Any] = ["accountId": Int(id) ?? 0, "currency": NSNull(), "latestAnchor": NSNull(), "bankSideLatest": NSNull(),
+                                   "systemSideLatest": NSNull(), "delta": NSNull(), "status": "no_anchor"]
+        return try JSONSerialization.data(withJSONObject: ["success": true, "data": none])
     }
 
     static let categoryInUse = "This category is still used by 23 transactions and 1 budget, so it cannot be deleted. "

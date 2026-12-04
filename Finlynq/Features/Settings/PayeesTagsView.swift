@@ -28,7 +28,7 @@ struct PayeesTagsView: View {
                         Text(lists[kind].map { "\(kind.title) · \($0.items.count.formatted())" } ?? kind.title).tag(kind)
                     }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Show")
                 searchField
                 if let notice { NameNotice(text: notice) { self.notice = nil } }
                 if let actionError { InlineError(message: actionError) { self.actionError = nil; attempt += 1 } }
@@ -151,7 +151,7 @@ struct PayeesTagsView: View {
                     .frame(width: 32, height: 32).background(Theme.fill.opacity(0.6), in: Circle())
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .plainMenu()
             .padding(.trailing, -6)
             .accessibilityLabel("Actions for \(item.name)")
         }

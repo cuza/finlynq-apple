@@ -188,8 +188,8 @@ struct CategorySpendingView: View {
         return Card(padding: 18) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(spentLabel).font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
-                HStack(alignment: .firstTextBaseline) {
-                    Text(total.wholeMoney(currency)).font(.system(size: 36, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
+                AdaptiveStack(alignment: .firstTextBaseline) {
+                    Text(total.wholeMoney(currency)).font(.largeTitle.bold()).monospacedDigit().foregroundStyle(Theme.text).amountFit()
                     Spacer()
                     if let change = usual?.change {
                         let over = isIncome ? change < -0.05 : change > 0.05
@@ -200,7 +200,7 @@ struct CategorySpendingView: View {
                     }
                 }
                 if let usual {
-                    HStack {
+                    AdaptiveStack {
                         Text(count(data.rows.count))
                         Spacer()
                         Text("\(usualTitle(usual).label): \(usual.soFar.wholeMoney(currency))")
@@ -228,6 +228,8 @@ struct CategorySpendingView: View {
                     BarMark(x: .value("Month", key), y: .value("Amount", value), width: .ratio(0.7))
                         .foregroundStyle(color.opacity(key == current ? 0.45 : 1))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .accessibilityLabel(StatementModel.monthTitle(key))
+                        .accessibilityValue(value.wholeMoney(currency))
                 }
                 if let average, average > 0 {
                     RuleMark(y: .value("Average", average)).foregroundStyle(Theme.secondary)
@@ -249,6 +251,7 @@ struct CategorySpendingView: View {
             }
             .frame(height: 110)
             .accessibilityLabel("\(category?.displayName ?? "Category") by month")
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if let average {
                 Divider()
                 HStack {
@@ -400,7 +403,8 @@ extension CategorySpendingView {
             HStack {
                 Text(title)
                 Spacer()
-                Text(total.money(currency))
+                // Signed and in whole units, like the rows under it.
+                Text((sign * total).total(currency, over: rows.map(\.currency)))
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).monospacedDigit()
             .padding(.horizontal, 4).padding(.top, 6)

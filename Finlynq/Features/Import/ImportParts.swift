@@ -31,16 +31,19 @@ struct ImportLineRow: View {
     var note: String?
     /// Money in shows green, as in the column editor's preview.
     var tintsIncome = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(reviewDay(date)).font(.footnote).foregroundStyle(Theme.secondary).frame(width: 44, alignment: .leading)
+        // Date, description and amount on their own lines at accessibility sizes.
+        AdaptiveStack(spacing: 12) {
+            Text(reviewDay(date)).font(.footnote).foregroundStyle(Theme.secondary)
+                .frame(width: typeSize.isAccessibilitySize ? nil : 44, alignment: .leading)
             VStack(alignment: .leading, spacing: 0) {
                 Text(payee.isEmpty ? "No description" : payee).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let note { Text(note).font(.caption).foregroundStyle(Theme.secondary) }
             }
             Spacer()
-            Text(reviewMoney(amount, currency)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize()
+            Text(reviewMoney(amount, currency)).font(.subheadline.weight(.semibold)).monospacedDigit().amountFit()
                 .foregroundStyle(tintsIncome && amount > 0 ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
         }
         .padding(.vertical, 9)

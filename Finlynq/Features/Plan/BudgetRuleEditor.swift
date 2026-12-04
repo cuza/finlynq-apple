@@ -38,7 +38,7 @@ struct BudgetRuleEditor: View {
                     Picker("Increase", selection: $draft.increase) {
                         ForEach(BudgetRuleDraft.Increase.allCases) { Text($0.title).tag($0) }
                     }
-                        .pickerStyle(.segmented).labelsHidden()
+                        .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Increase")
                         .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
                 if draft.increase != .none { increaseSection }
@@ -80,7 +80,7 @@ struct BudgetRuleEditor: View {
             }
             LabeledContent("Every") {
                 Picker("Every", selection: $draft.every) { Text("Month").tag("month"); Text("Year").tag("year") }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).labelsHidden().accessibilityLabel("Every").fixedSize()
             }
             if draft.every == "year" {
                 Picker("In", selection: $draft.stepMonth) {
