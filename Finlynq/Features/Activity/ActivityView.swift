@@ -3,7 +3,8 @@ import SwiftUI
 /// The Activity screen (Activity.dc.html, iPadActivity.dc.html, MacActivity.dc.html). iPhone and iPad portrait
 /// (iPadPActivity) show day groups that push the detail; iPad landscape and iPhone Duo's open display
 /// (DuoInnerActivity, DuoBookActivity) show the list beside the detail; the Mac shows a table with an inspector.
-/// The calendar button swaps the list for the month calendar (Calendar.dc.html) in place.
+/// The calendar button swaps the list for the month calendar (Calendar.dc.html) in place. All and New switch to the
+/// rows that arrived since the last review (ActivityNew.dc.html); the Mac has By day too (MacActivityDays.dc.html).
 struct ActivityView: View {
     @Environment(Session.self) private var session
     @Environment(\.layoutWidth) private var width
@@ -111,12 +112,14 @@ struct ActivityView: View {
         // inspector. Narrower windows have the iPad and iPhone filter chips above the list.
         if macTable {
             ToolbarItem(placement: .automatic) {
-                Picker("View", selection: $store.showsCalendar) {
-                    Label("List", systemImage: "list.bullet").tag(false)
-                    Label("Calendar", systemImage: "calendar").tag(true)
+                Picker("View", selection: $store.mode) {
+                    Label("List", systemImage: "list.bullet").tag(ActivityStore.Mode.list)
+                    Label("By day", systemImage: "list.bullet.rectangle").tag(ActivityStore.Mode.days)
+                    Label("Calendar", systemImage: "calendar").tag(ActivityStore.Mode.calendar)
+                    Label(store.newCount.map { $0 > 0 ? "New \($0)" : "New" } ?? "New", systemImage: "tray").tag(ActivityStore.Mode.new)
                 }
                 .pickerStyle(.segmented).labelStyle(.titleAndIcon).fixedSize()
-                .help("Show the list or the month calendar")
+                .help("Show the list, the days with their totals, the month calendar or the transactions that are new")
             }
         } else {
             ToolbarItem(placement: .automatic) {
@@ -146,17 +149,28 @@ struct ActivityView: View {
 
     // MARK: iPhone and iPad, and narrower Mac windows
 
+    @ViewBuilder
     private var phoneList: some View {
-        ScrollView {
-            list(selectable: false).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+        if store.mode == .new {
+            newList(selectable: false)
+        } else {
+            ScrollView {
+                list(selectable: false).padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 12)
+            }
         }
     }
 
     /// List and detail share the width evenly, as the boards do (and around the fold of a half-open iPhone Duo).
     private var split: some View {
         HStack(spacing: 0) {
-            ScrollView {
-                list(selectable: true).padding(.leading, width == .wide ? 28 : 16).padding(.trailing, 16).padding(.bottom, 28)
+            Group {
+                if store.mode == .new {
+                    newList(selectable: true)
+                } else {
+                    ScrollView {
+                        list(selectable: true).padding(.leading, width == .wide ? 28 : 16).padding(.trailing, 16).padding(.bottom, 28)
+                    }
+                }
             }
             .frame(maxWidth: .infinity)
             Divider()
@@ -176,6 +190,7 @@ struct ActivityView: View {
     private func list(selectable: Bool) -> some View {
         let groups = ActivityModel.groupByDay(store.visible)
         return LazyVStack(alignment: .leading, spacing: 12) {
+            modePicker
             #if os(iOS)
             // The Mac's toolbar search filters the same store.
             SearchField(text: Bindable(store).search)
@@ -201,9 +216,8 @@ struct ActivityView: View {
                     HStack {
                         Text(ActivityStore.dayTitle(group.day)).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        // The portrait and Duo boards total each day.
-                        let net = ActivityModel.monthTotals(group.rows, rates: store.rates).net
-                        if width == .medium && net != 0 {
+                        let net = store.dayTotal(group.day, rows: group.rows).net
+                        if net != 0 {
                             Text(net.total(session.currency, over: group.rows.map(\.currency), signed: true)).monospacedDigit()
                         }
                     }
@@ -223,12 +237,33 @@ struct ActivityView: View {
         }
     }
 
+    /// All and New, on the shell's Activity page.
     @ViewBuilder
-    private func row(_ transaction: Transaction, selectable: Bool) -> some View {
+    private var modePicker: some View {
+        if isShellPage {
+            let count = store.newCount ?? 0
+            SegmentBar("Show", options: [(ActivityStore.Mode.list, "All"), (.new, count > 0 ? "New \(count)" : "New")], selection: Binding {
+                store.mode == .new ? .new : .list
+            } set: { store.mode = $0 })
+        }
+    }
+
+    /// The New list (ActivityNew.dc.html), with All and New and the search above it.
+    private func newList(selectable: Bool) -> some View {
+        ActivityNewList(store: store) {
+            modePicker
+            #if os(iOS)
+            SearchField(text: Bindable(store).search)
+            #endif
+        } row: { row($0, selectable: selectable, arrival: true) }
+    }
+
+    @ViewBuilder
+    private func row(_ transaction: Transaction, selectable: Bool, arrival: Bool = false) -> some View {
         if selectable {
             let isSelected = store.selected == transaction.id
             Button { store.selected = transaction.id } label: {
-                ActivityRow(transaction: transaction, selected: isSelected)
+                ActivityRow(transaction: transaction, selected: isSelected, arrival: arrival)
                     .padding(.horizontal, 10).padding(.vertical, 9)
                     .background(isSelected ? Theme.accentTint : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .contentShape(Rectangle())
@@ -238,51 +273,17 @@ struct ActivityView: View {
             .contextMenu { Button("Delete", role: .destructive) { pendingDelete = transaction } }
         } else {
             NavigationLink(value: transaction) {
-                ActivityRow(transaction: transaction).padding(.vertical, 11).contentShape(Rectangle())
+                ActivityRow(transaction: transaction, arrival: arrival)
+                    .padding(.vertical, arrival ? 6 : 11).padding(.horizontal, arrival ? 10 : 0).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .navigationLinkIndicatorVisibility(.hidden)
             .contextMenu { Button("Delete", role: .destructive) { pendingDelete = transaction } }
         }
     }
 }
 
 // MARK: Pieces
-
-struct ActivityRow: View {
-    let transaction: Transaction
-    /// The iPad list's highlighted row: the icon sits on white.
-    var selected = false
-    /// Replaces the category and account line, for lists where every row has the same category.
-    var detail: String?
-
-    var body: some View {
-        let icon = Icons.transaction(transaction)
-        HStack(spacing: 12) {
-            IconTile(symbol: icon.0, tint: icon.1, background: selected ? Theme.card : icon.1.opacity(0.15))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(transaction.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                subtitle
-            }
-            Spacer(minLength: 8)
-            RowAmount(amount: transaction.amount, currency: transaction.currency,
-                      color: transaction.isTransfer ? Theme.secondary : transaction.amount > 0 ? Theme.positive : Theme.text)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var subtitle: some View {
-        if let detail {
-            Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
-        } else if transaction.categoryName == nil && !transaction.isTransfer && transaction.portfolioHoldingId == nil {
-            Text("Needs a category").font(.footnote.weight(.medium)).foregroundStyle(Theme.warning)
-        } else {
-            Text([transaction.isTransfer ? "Transfer" : transaction.categoryName, transaction.account]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
-        }
-    }
-}
 
 /// Month, account, category and uncategorized chips (iPhone and iPad). The month chip is always dark; the
 /// others turn dark while their filter is on.

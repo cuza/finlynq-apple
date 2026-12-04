@@ -191,6 +191,29 @@ nonisolated extension WealthModel {
 
     // MARK: Debts
 
+    /// Older servers' type keys as the labels newer servers store for them. Keys compare lower-case without spaces,
+    /// dashes or underscores, so "student_loan" and "Student loan" are one key.
+    private static let loanLabels = [
+        "mortgage": "Mortgage", "lease": "Lease", "loan": "Loan", "studentloan": "Student loan", "student": "Student loan",
+        "auto": "Car loan", "autoloan": "Car loan", "car": "Car loan", "carloan": "Car loan", "personal": "Personal loan",
+        "personalloan": "Personal loan", "financing": "Financing", "creditcard": "Credit card"
+    ]
+
+    /// A balloon loan ends with a lump sum. Older servers send no `repayment`, and read an end payment above 0 or the
+    /// type "lease" as balloon.
+    static func isBalloon(_ loan: Loan) -> Bool {
+        loan.repayment.map { $0 == "balloon" } ?? ((loan.residualValue ?? 0) > 0 || loan.type.lowercased() == "lease")
+    }
+
+    /// The loan page's kind: the label as written ("Car loan", "Mortgage"), or "Amortizing loan" and "Balloon loan"
+    /// for a plain "Loan".
+    static func loanKind(_ loan: Loan) -> String {
+        let raw = (loan.label ?? loan.type).trimmingCharacters(in: .whitespaces)
+        let label = loanLabels[raw.lowercased().filter { !" _-".contains($0) }] ?? raw
+        guard label.isEmpty || label == "Loan" else { return label }
+        return isBalloon(loan) ? "Balloon loan" : "Amortizing loan"
+    }
+
     /// "$1,240 a month" for a monthly loan, "$600 / payment" for any other frequency.
     static func monthlyText(_ loan: Loan) -> String {
         (loan.paymentFrequency ?? "monthly") == "monthly" ? payment(loan).wholeMoney(loan.currency) + " a month"

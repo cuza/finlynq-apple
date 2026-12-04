@@ -55,7 +55,7 @@ struct AccountDetailHeavyTests {
 
     @Test func debtsUseEachLoansOwnFigures() async throws {
         let loans = try await api.loans()
-        #expect(loans.count == 5)
+        #expect(loans.count == 6)
         let summary = WealthModel.debtSummary(loans, schedules: [:], today: today)
         #expect(summary.monthly == loans.reduce(0) { $0 + ($1.monthlyEquivalentPaymentDisplay ?? 0) })
         // Each loan's row reads its own remaining balance and currency.

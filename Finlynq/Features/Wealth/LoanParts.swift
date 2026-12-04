@@ -334,8 +334,11 @@ struct LoanMacDetail: View {
     }
 
     private var subtitle: String {
-        let kind = data.loan.type == "lease" ? "Lease" : data.loan.type == "mortgage" ? "Mortgage" : "Amortizing loan"
-        return [kind, data.nextDay.map { "Next payment \($0)" }].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        // "Car loan · Standard repayment · Next payment Nov 15". A plain loan's kind already names its repayment.
+        let kind = WealthModel.loanKind(data.loan)
+        let repayment = ["Amortizing loan", "Balloon loan"].contains(kind) ? nil
+            : WealthModel.isBalloon(data.loan) ? "Balloon repayment" : "Standard repayment"
+        return [kind, repayment, data.nextDay.map { "Next payment \($0)" }].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     private var summary: some View {

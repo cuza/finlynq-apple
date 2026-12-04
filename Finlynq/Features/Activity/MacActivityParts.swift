@@ -14,7 +14,8 @@ struct MacActivityBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            stepper
+            // The New list covers every month.
+            if store.mode != .new { stepper }
             Menu {
                 Picker("Account", selection: $store.accountId) {
                     Text("All accounts").tag(Int?.none)
@@ -105,9 +106,33 @@ struct ActivityInspector: View {
         if let transaction = store.rows.first(where: { $0.id == store.selected }) {
             TransactionDetailView(transaction: transaction, layout: .inspector, embedded: true) { Task { await store.load(session) } }
                 .id(transaction.id)
+                .safeAreaInset(edge: .bottom) { if store.mode == .new { reviewFooter(transaction) } }
         } else {
             EmptyState(title: "Select a transaction", message: "Click a row to see its details.", symbol: "list.bullet")
         }
+    }
+
+    /// In the New list (MacActivityNew.dc.html): Mark Reviewed, and when and how the row arrived.
+    private func reviewFooter(_ transaction: Transaction) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { Task { await store.markReviewed(ids: [transaction.id], session: session) } } label: {
+                Label("Mark Reviewed", systemImage: "checkmark").fontWeight(.medium).foregroundStyle(Theme.positive)
+                    .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            if let note = Self.arrivalNote(transaction) {
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+            }
+        }
+        .padding(.horizontal, 18).padding(.bottom, 14)
+        .background(Theme.toolbar)
+    }
+
+    /// "Arrived Nov 2 by bank feed".
+    static func arrivalNote(_ transaction: Transaction) -> String? {
+        guard let day = transaction.arrivalDay else { return nil }
+        let how = ["connector": " by bank feed", "import": " from an import", "auto_rule": " by a rule"][transaction.source ?? ""] ?? ""
+        return "Arrived " + day.formatted(.dateTime.month(.abbreviated).day()) + how
     }
 }
 

@@ -106,7 +106,7 @@ extension APIClientTests {
         @Test func createLoan() async throws {
             let api = client()
             let input = LoanInput(
-                name: "Car", type: "loan", accountId: 4104, currency: "USD", principal: 15000, annualRate: 5.9,
+                name: "Car", type: "lease", label: "lease", accountId: 4104, currency: "USD", principal: 15000, annualRate: 5.9,
                 termMonths: nil, startDate: "2026-05-15", paymentAmount: 351.59, paymentFrequency: "monthly", extraPayment: 0
             )
             try await api.createLoan(input)
@@ -116,6 +116,9 @@ extension APIClientTests {
             #expect(body["paymentAmount"] as? Double == 351.59)
             #expect(body["startDate"] as? String == "2026-05-15")
             #expect(body["action"] == nil)
+            // A lease with no end payment is a standard loan, so a newer server doesn't refuse it as a balloon.
+            #expect(body["type"] as? String == "lease" && body["label"] as? String == "lease")
+            #expect(body["repayment"] as? String == "standard")
         }
 
         @Test func balanceSummary() async throws {

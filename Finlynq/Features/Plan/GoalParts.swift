@@ -116,3 +116,75 @@ struct GoalGrowthNote: View {
             .background(Theme.fill.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
+
+extension View {
+    /// Mark complete asks first (GoalComplete.dc.html, MacGoal.dc.html), saying how far the goal is from its target when
+    /// it is short of it. `goal` is the goal being asked about; Cancel and Complete clear it.
+    func completeGoalAlert(_ goal: Binding<Goal?>, complete: @escaping (Goal) async -> Void) -> some View {
+        alert("Mark \(goal.wrappedValue?.displayName ?? "the goal") complete?",
+              isPresented: Binding { goal.wrappedValue != nil } set: { if !$0 { goal.wrappedValue = nil } },
+              presenting: goal.wrappedValue) { item in
+            Button("Cancel", role: .cancel) {}
+            #if os(macOS)
+            Button("Complete Goal") { Task { await complete(item) } }.keyboardShortcut(.defaultAction)
+            #else
+            Button("Complete") { Task { await complete(item) } }
+            #endif
+        } message: { item in
+            Text(GoalModel.completeMessage(item))
+        }
+    }
+}
+
+extension GoalDetailView {
+    /// What the goal counts of an account it counts part of: "60% of $3,117.28", "$1,500 of $3,117.28", or "of its
+    /// growth" for a growth goal. Nil for the whole account.
+    static func partLine(_ goal: Goal, account: Int) -> String? {
+        guard let link = GoalModel.partLink(goal, account: account), let value = link.allocationValue else { return nil }
+        let balance = link.accountBalance.map { $0.money(link.accountCurrency ?? goal.currency) }
+        let whole = goal.isGrowth ? "its growth" : balance ?? "its balance"
+        let part = link.allocationKind == "percent" ? GoalModel.percentText(value) : value.wholeMoney(goal.currency)
+        return "\(part) of \(whole)"
+    }
+
+    /// An amber note for each linked account the open goals claim more of than it holds (Goal.dc.html): "Goals count
+    /// 120% of Chequing. Trip to Japan counts 70% of it, so lower one of them to stop counting the same money twice."
+    static func overClaimNotes(_ goal: Goal, sharing: [Goal]) -> [String] {
+        (goal.accountLinks ?? []).compactMap { link in
+            guard let claims = link.claims, claims.overAllocated else { return nil }
+            let name = link.accountName?.readable ?? "this account"
+            let currency = link.accountCurrency ?? goal.currency
+            let held = max(link.accountBalance ?? 0, 0)
+            let first: String
+            if let percent = claims.percentClaimed, percent > 100 {
+                first = "Goals count \(GoalModel.percentText(percent)) of \(name)."
+            } else if let claimed = claims.claimed, link.accountBalance != nil {
+                first = "Goals count \(claimed.money(currency)) of \(name), which holds \(held.money(currency))."
+            } else {
+                first = "Goals count more of \(name) than it holds."
+            }
+            let others = sharing.filter { GoalModel.accountIds($0).contains(link.accountId) }.map { other in
+                let part = GoalModel.partLink(other, account: link.accountId)
+                let value = part?.allocationValue ?? 0
+                let amount = part == nil ? "all"
+                    : part?.allocationKind == "percent" ? GoalModel.percentText(value) : value.wholeMoney(other.currency)
+                return "\(other.displayName) counts \(amount) of it"
+            }
+            return others.isEmpty ? first + " Lower what this goal counts to stop counting the same money twice."
+                : "\(first) \(others.joined(separator: ", ")), so lower one of them to stop counting the same money twice."
+        }
+    }
+
+    /// A grey line under an account the goal splits with other goals and that no goal leaves anything of
+    /// (MacGoal.dc.html): "Trip to Japan counts the rest, so none of Savings is left uncounted."
+    static func splitNotes(_ goal: Goal, sharing: [Goal]) -> [String] {
+        (goal.accountLinks ?? []).compactMap { link in
+            guard GoalModel.partLink(goal, account: link.accountId) != nil, let claims = link.claims, !claims.overAllocated,
+                  abs(claims.unallocated ?? 1) < 0.005 else { return nil }
+            let others = sharing.filter { GoalModel.accountIds($0).contains(link.accountId) }.map(\.displayName)
+            guard !others.isEmpty else { return nil }
+            let verb = others.count == 1 ? "counts" : "count"
+            return "\(others.joined(separator: ", ")) \(verb) the rest, so none of \(link.accountName?.readable ?? "it") is left uncounted."
+        }
+    }
+}

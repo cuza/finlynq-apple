@@ -21,6 +21,12 @@ nonisolated struct Transaction: Decodable, Identifiable, Hashable {
     let tags: String?
     let linkId: String?
     let kind: String?
+    /// When the row reached the server (ISO 8601, UTC) and how: `import`, `connector` (a bank feed), `auto_rule`,
+    /// `manual` and others. The New list reads both.
+    var createdAt: String?
+    var source: String?
+    /// The card network's four-digit merchant category code, when the bank sent one.
+    var merchantCategoryCode: String?
 
     var day: Date { APIDate.parse(date) ?? .distantPast }
     /// The account's name, else its alias, as `Account.displayName`.
@@ -36,6 +42,15 @@ nonisolated struct Transaction: Decodable, Identifiable, Hashable {
         return categoryName ?? "Transaction"
     }
     var isTransfer: Bool { linkId != nil }
+    /// When the row arrived, for sorting the New list. Empty for a row without one.
+    var arrival: String { createdAt ?? "" }
+    /// The UTC day the row arrived, from `createdAt`.
+    var arrivalDay: Date? { createdAt.flatMap { APIDate.parse($0) } }
+    /// Dated more than 7 days before the day it arrived, as the server's New list decides (its Backdated badge).
+    var isBackdated: Bool {
+        guard let arrived = arrivalDay, let own = APIDate.parse(date) else { return false }
+        return (Calendar(identifier: .gregorian).dateComponents([.day], from: own, to: arrived).day ?? 0) > 7
+    }
     /// Transfers and investment rows have linked records, so only their text fields are editable here.
     var isSimple: Bool { linkId == nil && portfolioHoldingId == nil && kind == nil }
 }
@@ -43,8 +58,10 @@ nonisolated struct Transaction: Decodable, Identifiable, Hashable {
 nonisolated struct TransactionPage: Decodable {
     let data: [Transaction]
     let total: Int
+    /// Sent when the query asks for `dayTotals`.
+    let dayTotals: DayTotals?
 
-    enum CodingKeys: String, CodingKey { case data, total }
+    enum CodingKeys: String, CodingKey { case data, total, dayTotals }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -55,6 +72,25 @@ nonisolated struct TransactionPage: Decodable {
         } else {
             total = Int(try container.decode(String.self, forKey: .total)) ?? 0
         }
+        dayTotals = try container.decodeIfPresent(DayTotals.self, forKey: .dayTotals)
+    }
+}
+
+/// Each day on a page of `GET /api/transactions?dayTotals=1`, totalled over every row of that day the filters allow,
+/// in the display currency. Income is `I` categories, spending `E` categories as a positive number with refunds taken
+/// off. Transfers, trades and rows without a category count toward `count` only. A split counts under each part's
+/// own category.
+nonisolated struct DayTotals: Decodable, Equatable {
+    let displayCurrency: String
+    let days: [Day]
+
+    nonisolated struct Day: Decodable, Equatable {
+        let date: String
+        let income: Double
+        let spending: Double
+        let count: Int
+
+        var net: Double { income - spending }
     }
 }
 
@@ -95,13 +131,19 @@ nonisolated struct TransactionQuery: Equatable {
     var limit: Int?
     var offset: Int?
     var portfolioHoldingId: Int?
+    /// Only rows still new since the last review (`review=new`), newest arrival first.
+    var newOnly = false
+    /// Adds `dayTotals` to the page.
+    var dayTotals = false
 
     var items: [String: String?] {
         [
             "search": search, "accountId": accountId.map(String.init), "categoryId": categoryId.map(String.init),
             "startDate": startDate, "endDate": endDate, "tag": tag,
             "limit": limit.map(String.init), "offset": offset.map(String.init),
-            "portfolioHoldingId": portfolioHoldingId.map(String.init)
+            "portfolioHoldingId": portfolioHoldingId.map(String.init),
+            "review": newOnly ? "new" : nil, "sort": newOnly ? "createdAt" : nil, "sortDir": newOnly ? "desc" : nil,
+            "dayTotals": dayTotals ? "1" : nil
         ]
     }
 }

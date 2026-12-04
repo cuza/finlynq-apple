@@ -2,6 +2,7 @@ import Foundation
 
 nonisolated enum AppRoute: Hashable, Codable {
     case home, activity, review, budget, bills, goals, accounts, investments, debts, insights
+    case forecast
     case account(Int), transaction(Int), category(Int), goal(Int), holding(String), loan(Int)
     case statement, netWorth, tax, calendar, applePay, categories
     /// Settings > Payees & tags.
@@ -12,6 +13,8 @@ nonisolated enum AppRoute: Hashable, Codable {
     case uncategorized
     /// Home's "Show all" list of what needs attention.
     case attention
+    /// Settings > Auto-categorize rules.
+    case rules
 
     var title: String {
         switch self {
@@ -21,6 +24,7 @@ nonisolated enum AppRoute: Hashable, Codable {
         case .budget: "Budget"
         case .bills: "Bills"
         case .goals: "Goals"
+        case .forecast: "Forecast"
         case .accounts: "Accounts"
         case .investments: "Investments"
         case .debts: "Debts"
@@ -38,6 +42,7 @@ nonisolated enum AppRoute: Hashable, Codable {
         case .applePay: "Apple Pay"
         case .categories: "Categories"
         case .payeesTags: "Payees & tags"
+        case .rules: "Auto-categorize rules"
         case .attention: "Needs attention"
         }
     }

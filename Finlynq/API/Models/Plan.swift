@@ -89,8 +89,46 @@ nonisolated struct Goal: Decodable, Identifiable, Hashable {
     let startDate: String?
     let startAmount: Double?
     let balanceNow: Double?
+    /// Each linked account with how much of it the goal counts. Missing on older servers, where every link counts the
+    /// whole account.
+    let accountLinks: [AccountLink]?
     var displayName: String { name ?? "Goal \(id)" }
     var isGrowth: Bool { progressMode == "growth" }
+
+    struct AccountLink: Decodable, Hashable {
+        let accountId: Int
+        let accountName: String?
+        /// "percent" or "amount" (in the goal's currency); nil counts the whole account.
+        let allocationKind: String?
+        let allocationValue: Double?
+        /// False when the server stores an allocation but counts the whole account (a debt in a debt payoff goal).
+        let allocationApplied: Bool?
+        /// What this account counts toward the goal, in the goal's currency.
+        let countedAmount: Double?
+        /// The account's balance now, in its own currency.
+        let accountBalance: Double?
+        let accountCurrency: String?
+        /// Every open goal's claim on the account. Nil for a debt.
+        let claims: AccountClaims?
+    }
+
+    /// Every open goal's claim on one account, in the account's currency.
+    struct AccountClaims: Decodable, Hashable {
+        /// The goals claim more than the account holds, or count it more than once.
+        let overAllocated: Bool
+        /// What no goal counts: the balance less every claim. Negative when the goals claim more than it holds.
+        var unallocated: Double?
+        /// Every claim added up, and the balance goals' percents of the account (a whole account is 100).
+        var claimed: Double?
+        var percentClaimed: Double?
+    }
+}
+
+/// One of `accountLinks` in a goal write: the account and how much of it the goal counts. No kind is the whole account.
+nonisolated struct GoalLinkInput: Encodable, Equatable {
+    let accountId: Int
+    var allocationKind: String?
+    var allocationValue: Double?
 }
 
 /// `POST /api/goals`. The server picks the currency from the first linked account, else the display currency.
@@ -101,6 +139,8 @@ nonisolated struct GoalInput: Encodable, Equatable {
     /// `YYYY-MM-DD`; omitted for a goal without a date.
     var deadline: String?
     var accountIds: [Int]?
+    /// The same accounts with what each counts. Newer servers use these over `accountIds`; older servers ignore them.
+    var accountLinks: [GoalLinkInput]?
     var note: String?
     /// "balance" or "growth". A growth goal needs `startDate` (`YYYY-MM-DD`, not in the future) and a linked account,
     /// or the server answers 400 with a message to show.
@@ -116,6 +156,9 @@ nonisolated struct GoalUpdate: Encodable, Equatable {
     var targetAmount: Double?
     var deadline: String?
     var accountIds: [Int]?
+    /// The same accounts with their allocations, so an edit keeps what each counts. Newer servers use these over
+    /// `accountIds`, which alone resets every link to the whole account; older servers ignore them.
+    var accountLinks: [GoalLinkInput]?
     /// "active" or "completed".
     var status: String?
     var note: String?
@@ -126,7 +169,16 @@ nonisolated struct GoalUpdate: Encodable, Equatable {
 nonisolated struct Loan: Decodable, Identifiable, Hashable {
     let id: Int
     let name: String?
+    /// What the user calls the loan. Newer servers send the label ("Mortgage", "Car loan") as both `type` and `label`;
+    /// older ones send a key such as "mortgage" or "student_loan" in `type` only.
     let type: String
+    let label: String?
+    /// "standard" (paid down to 0) or "balloon" (a lump sum, `residualValue`, at the end). Missing on older servers.
+    let repayment: String?
+    /// The exact number of payments, when the loan was entered that way.
+    let paymentCount: Int?
+    /// The expense category the loan's interest is booked under.
+    let interestCategoryId: Int?
     let accountId: Int?
     let accountName: String?
     let currency: String
@@ -159,29 +211,49 @@ nonisolated struct Loan: Decodable, Identifiable, Hashable {
     var displayName: String { name ?? "Loan \(id)" }
 }
 
-/// `POST /api/loans`: a new loan. Give `termMonths` or `paymentAmount`; the server solves the other.
+/// `POST /api/loans`: a new loan. Give `termMonths`, `paymentCount` or `paymentAmount`; the server solves the rest.
+/// `label` and `type` carry the same value: newer servers read `label`, older ones need `type`. `repayment` is
+/// "standard" or "balloon"; a balloon loan needs `residualValue` above 0. Older servers ignore the newer fields.
 nonisolated struct LoanInput: Encodable {
     var name: String
     var type: String
+    var label: String
+    var repayment = "standard"
     var accountId: Int?
     var currency: String
     var principal: Double
     var annualRate: Double
     var termMonths: Int?
+    var paymentCount: Int?
     var startDate: String
     var paymentAmount: Double?
     var paymentFrequency: String
     var extraPayment: Double
+    var residualValue: Double?
+    var interestCategoryId: Int?
+    var note: String?
 }
 
-/// `PUT /api/loans`: the loan's id and only the fields being changed. Nil fields are left out of the body.
+/// `PUT /api/loans`: the loan's id and only the fields being changed. Nil fields are left out of the body; the
+/// double optionals send `null` for `.some(nil)`, which clears the field (unlinks the account, drops the term).
 nonisolated struct LoanUpdate: Encodable {
     let id: Int
     var name: String?
+    var label: String?
+    var type: String?
+    var repayment: String?
+    var accountId: Int??
+    var principal: Double?
+    var residualValue: Double?
+    var startDate: String?
+    var paymentFrequency: String?
+    var termMonths: Int??
+    var paymentCount: Int??
+    var paymentAmount: Double??
     var annualRate: Double?
-    var termMonths: Int?
-    var paymentAmount: Double?
     var extraPayment: Double?
+    var interestCategoryId: Int??
+    var note: String?
 }
 
 /// `POST /api/loans` with `action: "amortization"`.

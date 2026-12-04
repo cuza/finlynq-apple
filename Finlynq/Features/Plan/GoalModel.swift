@@ -78,6 +78,109 @@ nonisolated enum GoalModel {
         return goal.isGrowth ? balanceNow - amounts.current + amounts.target : amounts.target
     }
 
+    // MARK: Shared accounts
+
+    static func accountIds(_ goal: Goal) -> [Int] { goal.accountIds ?? goal.accountId.map { [$0] } ?? [] }
+
+    /// The goal's link to `account` when it counts part of the account: a percent, or up to an amount. Nil when it
+    /// counts the whole account, as every link does on older servers.
+    static func partLink(_ goal: Goal, account: Int) -> Goal.AccountLink? {
+        goal.accountLinks?.first { $0.accountId == account && $0.allocationKind != nil && $0.allocationApplied != false }
+    }
+
+    /// Whether `goals` count the same money in `account`: one of them counts all of it, or together they claim more
+    /// than it holds.
+    static func doubleCounted(_ account: Int, _ goals: [Goal]) -> Bool {
+        goals.contains { goal in
+            partLink(goal, account: account) == nil
+                || goal.accountLinks?.contains { $0.accountId == account && $0.claims?.overAllocated == true } == true
+        }
+    }
+
+    /// Whether `goal` and `other` count the same money in an account they both link. Goals that split an account
+    /// between them don't.
+    static func countsSame(_ goal: Goal, _ other: Goal) -> Bool {
+        Set(accountIds(goal)).intersection(accountIds(other)).contains { doubleCounted($0, [goal, other]) }
+    }
+
+    /// What a part link counts of `value` (an account's balance, or its growth for a growth goal, in the currency
+    /// `amounts` shows): that percent of it, or up to the amount and never below 0.
+    static func counted(_ value: Double, _ link: Goal.AccountLink, goal: Goal) -> Double {
+        guard let allocation = link.allocationValue else { return value }
+        return link.allocationKind == "percent" ? value * allocation / 100 : min(max(value, 0), shown(allocation, goal))
+    }
+
+    /// What the goal counts of each linked account, as Goals and the goal page say it: "60% of Savings",
+    /// "$1,500 of Savings", or the account's name when it counts all of it.
+    static func countsText(_ goal: Goal) -> String {
+        guard !accountIds(goal).isEmpty else { return (goal.accounts ?? []).joined(separator: ", ") }
+        return accountIds(goal).enumerated().map { index, id in
+            let link = goal.accountLinks?.first { $0.accountId == id }
+            let name = link?.accountName?.readable ?? (goal.accounts ?? []).dropFirst(index).first ?? "Account \(id)"
+            guard let part = partLink(goal, account: id), let value = part.allocationValue else { return name }
+            return part.allocationKind == "percent" ? "\(percentText(value)) of \(name)" : "\(value.wholeMoney(goal.currency)) of \(name)"
+        }
+        .joined(separator: ", ")
+    }
+
+    /// "60%", or "12.5%".
+    static func percentText(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) + "%" }
+
+    /// Mark complete's question: how far the goal is from its target when it is short of it, then what completing does.
+    static func completeMessage(_ goal: Goal) -> String {
+        let amounts = amounts(goal)
+        let after = "It moves to completed goals, and you can mark it active again any time."
+        guard amounts.current < amounts.target else { return after }
+        // As the progress ring rounds it, but never 100% while short.
+        let percent = min(Int((amounts.fraction * 100).rounded()), 99)
+        return "It's at \(percent)%, \(amounts.current.wholeMoney(amounts.currency)) of \(amounts.target.wholeMoney(amounts.currency)), "
+            + "so it's short of its target. " + after
+    }
+
+    /// What the open goals claim of one account, in the account's currency, as the server sums it.
+    struct Claim: Equatable {
+        /// The balance goals' percents of the account; a whole account is 100.
+        let percent: Double
+        let claimed: Double
+        let goals: Int
+        let balance: Double
+        /// More than the account holds, or more than 100% of it. A warning only: Save still works.
+        var over: Bool { percent > 100.0001 || claimed > max(balance, 0) + 0.005 }
+        /// What no goal counts yet.
+        var unclaimed: Double { max(max(balance, 0) - claimed, 0) }
+    }
+
+    /// The claims on `account` (holding `balance`) once the goal being edited (`editing`, nil for a new goal) counts
+    /// what `draft` sets for it. Another goal's amount claims that amount and anything else claims what it counts now. A
+    /// growth goal's claim is its growth, which the form can't know until saved, so it keeps its saved figure.
+    /// ponytail: amounts are compared as they are, without converting a goal in another currency than the account.
+    static func claim(account: Int, balance: Double, draft: GoalDraft, editing: Int?, goals: [Goal]) -> Claim {
+        let allocation = draft.allocations[account]
+        let growth = draft.growth
+        var percent = 0.0
+        var claimed = 0.0
+        let others = goals.filter { $0.id != editing && $0.status != "completed" && accountIds($0).contains(account) }
+        for goal in others {
+            let link = goal.accountLinks?.first { $0.accountId == account }
+            let kind = link?.allocationApplied == false ? nil : link?.allocationKind
+            let value = link?.allocationValue ?? 0
+            claimed += kind == "amount" ? value : max(link?.countedAmount ?? balance, 0)
+            if !goal.isGrowth, kind != "amount" { percent += kind == "percent" ? value : 100 }
+        }
+        let saved = goals.first { $0.id == editing }?.accountLinks?.first { $0.accountId == account }?.countedAmount ?? 0
+        switch (allocation?.kind ?? .whole, allocation?.number) {
+        case (.amount, let value): claimed += value ?? 0
+        case (.percent, let value?) where !growth:
+            claimed += max(balance, 0) * value / 100
+            percent += value
+        case (.whole, _) where !growth:
+            claimed += max(balance, 0)
+            percent += 100
+        default: claimed += max(saved, 0)
+        }
+        return Claim(percent: percent, claimed: claimed, goals: others.count + 1, balance: balance)
+    }
+
     // MARK: Growth goals
 
     /// A growth goal's start date; nil for a balance goal.

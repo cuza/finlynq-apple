@@ -8,20 +8,26 @@ import AppKit
 ///
 /// - `FINLYNQ_ROUTE`: the screen to open.
 ///   - Tab and sidebar roots: home, activity, budget, bills, goals, accounts, investments, debts, insights.
+///     activity-new is Activity's New list and activity-days its By day view (the Mac's; iPhone and iPad show the list).
 ///     calendar is Activity with its calendar mode on, and calendar:<YYYY-MM-DD> opens it on that day's month with the
 ///     day's first transaction selected, which picks the day on the Mac. iPhone and iPad open the month only.
 ///   - Pushed screens: review (on Activity), statement, netWorth, tax (on Insights), transaction:<id>,
-///     loan:<id>, account:<id>, account-edit:<id> (with Edit account open), goal:<id>, category:<id>,
+///     loan:<id>, loan-edit:<id> (with Edit loan open), account:<id>, account-edit:<id> (with Edit account open),
+///     goal:<id>, goal-edit:<id> (with Edit goal open), goal-complete:<id> (asking to mark it complete), category:<id>,
 ///     holding:<symbol>, applepay (the Apple Pay setup screen),
 ///     categories (Settings > Categories), categories:<id> (that list with the category's editor open) and
 ///     categories-refused:<id> (the editor showing a refused delete). On the Mac, settings-categories[:<id>] also opens
 ///     the Settings window on its Categories tab, and settings-general, -data, -payees, -import and -security on that tab.
-///     payees is Settings > Payees & tags. attention is Home's "Show all" list of what needs attention.
+///     payees is Settings > Payees & tags, rules Settings > Auto-categorize rules. attention is Home's "Show all" list
+///     of what needs attention.
+///   - Forecast: forecast, and forecast-scenarios, -settings, -layers, -snapshots, -picker, -month, -retire-at, -event (the
+///     retirement event's sheet), -compare (compared with another scenario), -snapshot (the first snapshot's page) and
+///     -conflict (a save that met a newer version), each the forecast with that sheet, page or alert open.
 ///   - Sheets: add, add-invest, import (the statement import sheet, on Activity), import-mapping (that sheet with its
-///     column editor open). settings opens the Settings sheet
+///     column editor open), loan-new (New loan over Debts). settings opens the Settings sheet
 ///     on iPhone and the Settings sidebar item on iPad and Mac.
-///   - Whole-window screens: signin (the sign-in form, even when signed in) and setup (first-run setup on its
-///     Accounts step).
+///   - Whole-window screens: signin (the sign-in form, even when signed in), setup (first-run setup on its
+///     Accounts step) and setup-categories (on its Categories step).
 ///   - Unknown values log a line and open Home.
 ///
 ///   Once the screen is up (after any push or sheet) the app writes `FINLYNQ_READY <route>` to stderr.
@@ -30,9 +36,10 @@ import AppKit
 ///   sidebar item. After the last pick the app writes `FINLYNQ_READY <route>` again with that route.
 /// - `FINLYNQ_APPEARANCE`: `light` or `dark` forces the color scheme.
 /// - `FINLYNQ_WINDOW` (Mac): a window size such as `1440x900`.
-/// - `FINLYNQ_SNAPSHOT` (Mac): a file name; once ready the app draws its window into that PNG. It also writes
-///   `FINLYNQ_OVERFLOW <route> <fitting size> > <window size>` when the window's content needs more room than the
-///   window has, the sign of a page that sizes itself to its rows instead of scrolling.
+/// - `FINLYNQ_SNAPSHOT` (Mac): set to anything; once ready the app draws its window into a PNG and logs it as
+///   `FINLYNQ_SNAPSHOT <base64>`. It also writes `FINLYNQ_OVERFLOW <route> <fitting size> > <window size>` when the
+///   window's content needs more room than the window has, the sign of a page that sizes itself to its rows instead
+///   of scrolling.
 struct DebugRoute {
     enum Sheet: Equatable { case add(AddModel.Kind), settings, importStatement }
 
@@ -53,9 +60,13 @@ struct DebugRoute {
         return sidebar
     }
     /// Sign-in and setup replace the whole window, so FinlynqApp draws them instead of RootView.
-    var isStandalone: Bool { name == "signin" || name == "setup" }
+    var isStandalone: Bool { ["signin", "setup", "setup-categories"].contains(name) }
+    /// Activity's view for the route: the calendar, the New list or the Mac's By day.
+    var activityMode: ActivityStore.Mode {
+        calendarDay != nil ? .calendar : ["calendar": .calendar, "activity-new": .new, "activity-days": .days][name] ?? .list
+    }
     /// On iPhone, Investments and Debts are pushed from the Wealth tab; iPad and Mac have sidebar items for them.
-    var phonePush: AppRoute? { ["investments": AppRoute.investments, "debts": .debts][name] }
+    var phonePush: AppRoute? { ["investments": AppRoute.investments, "debts": .debts, "loan-new": .debts][name] }
 
     private static let env = ProcessInfo.processInfo.environment
 
@@ -98,16 +109,16 @@ struct DebugRoute {
 
     private static func settle(_ route: String) {
         #if os(macOS)
-        if let path = env["FINLYNQ_SNAPSHOT"] {
+        if env["FINLYNQ_SNAPSHOT"] != nil {
             // Draws the window into a PNG from inside the app, so a capture works without Screen Recording and
             // while the screen is locked. Waits for data and animations to settle first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { snapshot(to: path, route: route) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { snapshot(route: route) }
         }
         #endif
     }
 
     #if os(macOS)
-    private static func snapshot(to path: String, route: String) {
+    private static func snapshot(route: String) {
         // The Settings window for the settings routes, else the main window (the widest).
         let visible = NSApp.windows.filter(\.isVisible)
         let settings = current?.name.hasPrefix("settings-") == true
@@ -123,15 +134,13 @@ struct DebugRoute {
         guard let view = window?.contentView?.superview ?? window?.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
-        // The sandbox only lets the app write inside its container, so the file goes to its temporary folder under
-        // the given name, and the log line says where.
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent((path as NSString).lastPathComponent)
-        do {
-            try rep.representation(using: .png, properties: [:])?.write(to: url)
-            FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT \(url.path)\n".utf8))
-        } catch {
-            FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT failed: \(error.localizedDescription)\n".utf8))
+        // The PNG goes out on stderr as base64: the sandbox keeps files inside the container, and macOS stops other
+        // apps from reading the container.
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT failed\n".utf8))
+            return
         }
+        FileHandle.standardError.write(Data("FINLYNQ_SNAPSHOT \(png.base64EncodedString())\n".utf8))
     }
     #endif
 
@@ -140,26 +149,28 @@ struct DebugRoute {
         .categorySpending(id, start: BudgetModel.monthKey(Fixtures.today) + "-01", end: APIDate.string(Fixtures.today))
     }
 
-    /// account-edit is the account page with its editor open (AccountDetailView); budget-line, budget-rules and
-    /// budget-rule are the category with a sheet open.
+    /// account-edit, loan-edit and goal-edit are the page with its editor open, and goal-complete the goal asking to be
+    /// marked complete; budget-line, budget-rules and budget-rule are the category with a sheet open.
     private static func detailKey(_ key: String) -> String {
-        key == "account-edit" ? "account" : key.hasPrefix("budget-") ? "category" : key
+        if ["account-edit", "loan-edit", "goal-edit", "goal-complete"].contains(key) { return String(key.prefix { $0 != "-" }) }
+        return key.hasPrefix("budget-") ? "category" : key
     }
 
     init(_ value: String) {
         name = value
         let parts = value.split(separator: ":", maxSplits: 1).map(String.init)
-        let key = parts.first ?? ""
+        // forecast-<sheet> is Forecast with that sheet or page open (ForecastView.openDebugRoute).
+        let key = parts.first.map { $0.hasPrefix("forecast-") ? "forecast" : $0 } ?? ""
         let arg = parts.count == 2 ? parts[1] : nil
         let roots: [String: (RootView.Tab, AppRoute)] = [
-            "home": (.home, .home), "activity": (.activity, .activity), "calendar": (.activity, .activity),
-            "budget": (.plan, .budget), "bills": (.plan, .bills), "goals": (.plan, .goals),
+            "home": (.home, .home), "activity": (.activity, .activity), "calendar": (.activity, .activity), "forecast": (.plan, .forecast),
+            "budget": (.plan, .budget), "bills": (.plan, .bills), "goals": (.plan, .goals), "activity-new": (.activity, .activity),
             "accounts": (.wealth, .accounts), "investments": (.wealth, .investments), "debts": (.wealth, .debts),
-            "insights": (.insights, .insights)
+            "loan-new": (.wealth, .debts), "insights": (.insights, .insights), "activity-days": (.activity, .activity)
         ]
         // Pushed screens and the root they are pushed from.
         let pushes: [String: (String, AppRoute)] = [
-            "review": ("activity", .review), "payees": ("home", .payeesTags), "attention": ("home", .attention),
+            "review": ("activity", .review), "payees": ("home", .payeesTags), "attention": ("home", .attention), "rules": ("home", .rules),
             "statement": ("insights", .statement), "netWorth": ("insights", .netWorth), "tax": ("insights", .tax),
             "applepay": ("home", .applePay), "categories": ("home", .categories), "settings-categories": ("home", .categories)
         ]

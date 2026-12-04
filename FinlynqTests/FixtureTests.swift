@@ -11,6 +11,10 @@ private nonisolated struct Pending: Decodable { let pending: [PendingCharge] }
 private nonisolated struct Payees: Decodable { let payees: [PayeeOption] }
 private nonisolated struct Tags: Decodable { let tags: [TagOption] }
 private nonisolated struct LogoVersions: Decodable { let versions: [String: Int] }
+private nonisolated struct ScenarioReply: Decodable { let scenario: ForecastScenarioDetail }
+private nonisolated struct SnapshotReply: Decodable { let snapshot: ForecastSnapshotDetail }
+private nonisolated struct Revisions: Decodable { let revisions: [ForecastRevision] }
+private nonisolated struct BirthYear: Decodable { let birthYear: Int? }
 
 struct FixtureTests {
 
@@ -25,14 +29,17 @@ struct FixtureTests {
         "reports-trends.json", "settings-active-currencies.json", "settings-bank-feeds-simplefin-status.json",
         "settings-fx-rate-view.json", "subscriptions-dismissals.json", "settings-bank-feeds-simplefin-pending.json",
         "payees.json", "transactions-tags.json",
-        "payees-manage.json", "transactions-tags-manage.json", "budgets-rules.json", "accounts-logos.json"
+        "payees-manage.json", "transactions-tags-manage.json", "budgets-rules.json", "accounts-logos.json",
+        "forecast-run.json", "forecast-scenarios.json", "forecast-scenarios-1.json", "forecast-scenarios-2.json",
+        "forecast-scenarios-1-revisions.json", "forecast-scenarios-2-revisions.json", "forecast-snapshots.json",
+        "forecast-snapshots-1.json", "settings-birth-year.json"
     ]
 
     /// Fixtures whose names carry an id the demo picked: a staged batch and a holding.
     private static let stagedDetail = /import-staged-[0-9a-f-]{36}\.json/
     private static let holdingLots = /portfolio-holdings-\d+-lots\.json/
 
-    // swiftlint:disable cyclomatic_complexity
+    // swiftlint:disable cyclomatic_complexity function_body_length
     /// Decodes a fixture with the model the app uses for that route.
     private static func decode(_ file: String, _ data: Data) throws {
         let decoder = JSONDecoder()
@@ -78,13 +85,21 @@ struct FixtureTests {
         case "payees.json": _ = try decoder.decode(Envelope<Payees>.self, from: data)
         case "transactions-tags.json": _ = try decoder.decode(Envelope<Tags>.self, from: data)
         case "accounts-logos.json": _ = try decoder.decode(Envelope<LogoVersions>.self, from: data)
+        case "forecast-run.json": _ = try decoder.decode(Envelope<ForecastRun>.self, from: data)
+        case "forecast-scenarios.json": _ = try decoder.decode(Envelope<ForecastScenarioList>.self, from: data)
+        case "forecast-scenarios-1.json", "forecast-scenarios-2.json": _ = try decoder.decode(Envelope<ScenarioReply>.self, from: data)
+        case "forecast-scenarios-1-revisions.json", "forecast-scenarios-2-revisions.json":
+            _ = try decoder.decode(Envelope<Revisions>.self, from: data)
+        case "forecast-snapshots.json": _ = try decoder.decode(Envelope<ForecastSnapshotList>.self, from: data)
+        case "forecast-snapshots-1.json": _ = try decoder.decode(Envelope<SnapshotReply>.self, from: data)
+        case "settings-birth-year.json": _ = try decoder.decode(Envelope<BirthYear>.self, from: data)
         case _ where file.wholeMatch(of: stagedDetail) != nil: _ = try decoder.decode(StagedDetail.self, from: data)
         case _ where file.wholeMatch(of: holdingLots) != nil: _ = try decoder.decode(HoldingLots.self, from: data)
         default: Issue.record("no model for \(file)")
         }
     }
 
-    // swiftlint:enable cyclomatic_complexity
+    // swiftlint:enable cyclomatic_complexity function_body_length
 
     @Test func decodesEveryFixture() throws {
         let dir = try #require(Bundle.main.url(forResource: "Fixtures", withExtension: nil))

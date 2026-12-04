@@ -64,7 +64,7 @@ struct LoanView: View {
 
         /// "Amortizing loan · Next payment Nov 15".
         var subtitle: String {
-            let kind = loan.type == "lease" ? "Lease" : loan.type == "mortgage" ? "Mortgage" : "Amortizing loan"
+            let kind = WealthModel.loanKind(loan)
             return [kind, nextDay.map { "Next payment \($0)" }].compactMap { $0 }.joined(separator: " \u{00B7} ")
         }
     }
@@ -97,6 +97,7 @@ struct LoanView: View {
             }
         }
         .task(id: session.revision) { await load() }
+        .debugOpen("loan-edit:\(id)", when: data != nil, edit)
         .confirmationDialog(paymentTitle, isPresented: $confirmPayment, titleVisibility: .visible) {
             ForEach(data?.payers ?? []) { payer in
                 Button("From \(payer.name)") { Task { await recordPayment(from: payer.accountId) } }

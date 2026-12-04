@@ -87,8 +87,6 @@ extension APIClient {
         try await send("POST", "/api/auth/register", body: try JSONEncoder().encode(body), retry: false)
     }
 
-    func loadSampleData() async throws { try await send("POST", "/api/onboarding/sample-data") }
-
     /// Budgets `amount` a month for the category named `categoryName`, which the server creates when it is missing.
     func seedBudget(categoryName: String, amount: Double, month: String) async throws {
         struct Body: Encodable { let categoryName: String; let amount: Double; let month: String }

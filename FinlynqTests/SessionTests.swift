@@ -224,23 +224,32 @@ extension APIClientTests {
 
             model.advance()
             model.advance()
+            #expect(model.step == .categories)
+            model.budget["Dining out"] = 0
+            StubProtocol.sent = []
+            #expect(try await model.save(currency: "EUR", session: session, month: "2026-11"))
+            // The starter categories first, so the budgets attach to them.
+            let categories = sent("/api/categories").filter { $0.method == "POST" }.compactMap { body($0) }
+            #expect(categories.count == 16 && categories.first?["name"] as? String == "Salary")
+            #expect(categories.first?["type"] as? String == "I" && categories.first?["group"] as? String == "Income")
+            let seeds = sent("/api/budgets/seed").compactMap { body($0) }
+            #expect(seeds.map { $0["categoryName"] as? String } == ["Groceries", "Transportation", "Entertainment", "Utilities"])
+            #expect(seeds.allSatisfy { $0["month"] as? String == "2026-11" })
+            #expect(seeds.first?["amount"] as? Double == 600)
+            let posts = StubProtocol.sent.filter { $0.method == "POST" }.map(\.path)
+            #expect(posts.lastIndex(of: "/api/categories")! < posts.firstIndex(of: "/api/budgets/seed")!)
+            // Switched off, only the budget goes.
+            model.addsStarterCategories = false
+            StubProtocol.sent = []
+            #expect(try await model.save(currency: "EUR", session: session, month: "2026-11"))
+            #expect(sent("/api/categories").filter { $0.method == "POST" }.isEmpty && sent("/api/budgets/seed").count == 4)
+
+            model.advance()
             StubProtocol.sent = []
             #expect(try await model.save(currency: "EUR", session: session, month: "2026-11") == false, "a bank import opens instead")
             model.start = .scratch
             #expect(try await model.save(currency: "EUR", session: session, month: "2026-11"))
             #expect(StubProtocol.sent.isEmpty)
-            model.start = .sample
-            #expect(try await model.save(currency: "EUR", session: session, month: "2026-11"))
-            #expect(sent("/api/onboarding/sample-data").map(\.method) == ["POST"])
-
-            model.advance()
-            model.budget["Dining Out"] = 0
-            StubProtocol.sent = []
-            #expect(try await model.save(currency: "EUR", session: session, month: "2026-11"))
-            let seeds = sent("/api/budgets/seed").compactMap { body($0) }
-            #expect(seeds.map { $0["categoryName"] as? String } == ["Groceries", "Transportation", "Entertainment", "Utilities"])
-            #expect(seeds.allSatisfy { $0["month"] as? String == "2026-11" })
-            #expect(seeds.first?["amount"] as? Double == 600)
         }
 
         @Test func signOutForgetsThePasswordAndTheAccount() async {

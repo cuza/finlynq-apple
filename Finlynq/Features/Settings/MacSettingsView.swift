@@ -220,7 +220,7 @@ private struct MacImportTab: View {
                     MacNote("Forward statement emails to this address to import them.")
                 }
             }
-            LabeledContent("Auto-categorize rules:") { RulesEditor() }
+            RulesEditor()
         }
         .formStyle(.columns)
         .padding(.horizontal, 40).padding(.vertical, 24)

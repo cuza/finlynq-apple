@@ -26,8 +26,15 @@ final class ActivityStore {
 
     /// "November", or "Past year" while a search covers every recent month.
     var monthTitle: String { allMonths ? "Past year" : month.formatted(.dateTime.month(.wide)) }
-    /// The month calendar in place of the list.
-    var showsCalendar = false
+    /// What the page shows: the month's rows (`list`, the Mac's `days` sections or the `calendar`), or the rows still
+    /// `new` since the last review, from every month.
+    enum Mode: Hashable { case list, days, calendar, new }
+    var mode = Mode.list
+    /// The month calendar in place of the list. Turning it off shows the list.
+    var showsCalendar: Bool {
+        get { mode == .calendar }
+        set { mode = newValue ? .calendar : .list }
+    }
     var accountId: Int?
     var categoryId: Int?
     var uncategorizedOnly = false
@@ -49,6 +56,10 @@ final class ActivityStore {
     /// The month's budget, for the calendar's loan payments. Nil when it failed to load.
     private(set) var budget: BudgetMonth?
     private(set) var rates: ActivityModel.Rates = [:]
+    /// The server's whole-day totals by `YYYY-MM-DD`, for the day headings. Empty from a server without them.
+    private(set) var dayTotals: [String: DayTotals.Day] = [:]
+    /// How many rows the New list has, for its badge. Nil until loaded, or from a server without the New list.
+    private(set) var newCount: Int?
     private(set) var loaded = false
     private(set) var error: String?
     /// Why the last bulk change or delete failed. Kept apart from `error`, which is a failed load, and set after the
@@ -61,7 +72,7 @@ final class ActivityStore {
     var hasFilters: Bool { !search.isEmpty || accountId != nil || categoryId != nil || uncategorizedOnly }
 
     /// Changes whenever the server query changes. Search is debounced by the caller.
-    var queryKey: String { "\(bounds.start)|\(bounds.end)|\(search)|\(accountId ?? 0)|\(categoryId ?? 0)" }
+    var queryKey: String { "\(bounds.start)|\(bounds.end)|\(search)|\(accountId ?? 0)|\(categoryId ?? 0)|\(mode == .new)" }
 
     /// The dates the list covers: `month`, or the past year while searching.
     var bounds: (start: String, end: String) {
@@ -79,17 +90,26 @@ final class ActivityStore {
         generation += 1
         let mine = generation
         let bounds = bounds
-        var query = TransactionQuery(
-            search: search.isEmpty ? nil : search, accountId: accountId, categoryId: categoryId,
-            startDate: bounds.start, endDate: bounds.end, limit: pageSize
-        )
+        let isNew = mode == .new
+        var query = isNew
+            // Every month, newest arrival first. The phone layouts hide the account and category filters here.
+            ? TransactionQuery(
+                search: search.isEmpty ? nil : search, accountId: wideLayout ? accountId : nil, categoryId: wideLayout ? categoryId : nil,
+                limit: pageSize, newOnly: true
+            )
+            : TransactionQuery(
+                search: search.isEmpty ? nil : search, accountId: accountId, categoryId: categoryId,
+                startDate: bounds.start, endDate: bounds.end, limit: pageSize, dayTotals: true
+            )
         var all: [Transaction] = []
+        var days: [DayTotals.Day] = []
         do {
             // ponytail: loads the whole month so the totals are exact; page the list if a month passes a few thousand rows.
             while all.count < 5000 {
                 query.offset = all.count
                 let page = try await api.transactions(query)
                 all += page.data
+                days += page.dayTotals?.days ?? []
                 if page.data.count < pageSize || all.count >= page.total { break }
             }
         } catch is CancellationError {
@@ -102,10 +122,14 @@ final class ActivityStore {
         }
         async let subscriptions = try? api.subscriptions()
         async let fxRates = try? api.fxRates(target: currency)
+        async let count = try? api.newTransactionCount()
         let loadedBills = await subscriptions
         let loadedRates = await fxRates
+        let loadedCount = await count
         guard mine == generation, !Task.isCancelled else { return }
-        rows = all.filter { $0.date.prefix(10) >= bounds.start && $0.date.prefix(10) <= bounds.end }
+        rows = isNew ? all : all.filter { $0.date.prefix(10) >= bounds.start && $0.date.prefix(10) <= bounds.end }
+        dayTotals = Dictionary(days.map { ($0.date, $0) }) { first, _ in first }
+        newCount = loadedCount ?? newCount
         error = nil
         loaded = true
         bills = loadedBills ?? bills
@@ -122,6 +146,26 @@ final class ActivityStore {
 
     func remove(ids: [Int], session: Session) async {
         await write(session) { for id in ids { try await session.api.deleteTransaction(id: id) } }
+    }
+
+    /// Takes rows off the New list.
+    func markReviewed(ids: [Int], session: Session) async {
+        await write(session) { try await session.api.markReviewed(ids: ids) }
+    }
+
+    /// Takes every row up to the newest arrival shown off the New list. Rows that arrive later stay.
+    func markAllReviewed(session: Session) async {
+        let newest = rows.compactMap(\.createdAt).max()
+        await write(session) { try await session.api.markAllReviewed(upTo: newest) }
+    }
+
+    /// A day's money in and out and its row count: the server's whole-day totals when it sent them, else the shown
+    /// rows' own (from an older server, or under the Uncategorized filter, which the server doesn't apply).
+    func dayTotal(_ day: Date, rows: [Transaction]) -> DayTotals.Day {
+        let date = APIDate.string(day)
+        if !uncategorizedOnly, let total = dayTotals[date] { return total }
+        let totals = ActivityModel.monthTotals(rows, rates: rates)
+        return DayTotals.Day(date: date, income: totals.income, spending: totals.spent, count: rows.count)
     }
 
     func change(ids: [Int], _ changes: TransactionChanges, session: Session) async {
@@ -162,6 +206,14 @@ final class ActivityStore {
         let calendar = Calendar(identifier: .gregorian)
         let start = calendar.dateInterval(of: .month, for: today)?.start ?? today
         return (0..<12).compactMap { calendar.date(byAdding: .month, value: -$0, to: start) }
+    }
+
+    /// The New list's day headings: "Arrived today", "Arrived Saturday, Nov 8", or "Arrived earlier" for rows without
+    /// an arrival time.
+    static func arrivalTitle(_ day: Date, today: Date = Fixtures.today) -> String {
+        if day == .distantPast { return "Arrived earlier" }
+        let title = dayTitle(day, today: today)
+        return "Arrived " + (title == "Today" ? "today" : title)
     }
 
     /// "Today", or "Saturday, Nov 8"; the short form is "Nov 8".

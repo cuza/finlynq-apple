@@ -30,12 +30,6 @@ struct LoanRequestTests {
         return try JSONDecoder().decode(Amortization.self, from: Data(json.utf8))
     }
 
-    /// The message a form shows for `result`, or nil when it saves.
-    private func refusal<Body>(_ result: Result<Body, LoanFormError>) -> String? {
-        guard case .failure(let error) = result else { return nil }
-        return error.message
-    }
-
     // MARK: Record payment and Apply
 
     @Test func recordPaymentTransfersTheNextScheduledPayment() throws {
@@ -57,54 +51,28 @@ struct LoanRequestTests {
         #expect(update.name == nil && update.annualRate == nil && update.paymentAmount == nil && update.termMonths == nil)
     }
 
-    // MARK: Edit loan
+    // MARK: Loan kind
 
-    @Test func editLoanSendsOnlyTheChangedFields() throws {
-        let car = try loan(payment: 1240, term: nil)
-        let same = try WealthModel.loanChanges(car, name: "Car loan", rate: "6.4", payment: "1240", extra: "0").get()
-        #expect(same.name == nil && same.annualRate == nil && same.paymentAmount == nil && same.extraPayment == nil)
-        let changed = try WealthModel.loanChanges(car, name: " Truck ", rate: "5.9", payment: "1,300", extra: "100").get()
-        #expect(changed.name == "Truck" && changed.annualRate == 5.9 && changed.paymentAmount == 1300 && changed.extraPayment == 100)
-        #expect(changed.termMonths == nil)
+    private func kind(_ fields: String) throws -> String {
+        let json = #"{\#(fields),"id":1,"currency":"USD","principal":1000,"annualRate":5,"startDate":"2026-01-15"}"#
+        return WealthModel.loanKind(try JSONDecoder().decode(Loan.self, from: Data(json.utf8)))
     }
 
-    @Test func aLoanSavedWithATermEditsTheTerm() throws {
-        let byTerm = try loan(payment: nil, term: 76)
-        #expect(WealthModel.editsTerm(byTerm))
-        let update = try WealthModel.loanChanges(byTerm, name: "", rate: "6.4", payment: "60", extra: "").get()
-        #expect(update.termMonths == 60 && update.paymentAmount == nil && update.name == nil)
-        #expect(refusal(WealthModel.loanChanges(byTerm, name: "", rate: "6.4", payment: "5.5", extra: ""))
-            == "Enter the term as a whole number of months.")
-    }
-
-    @Test func editLoanRefusesFieldsThatArentNumbers() throws {
-        let car = try loan()
-        #expect(refusal(WealthModel.loanChanges(car, name: "", rate: "abc", payment: "1240", extra: ""))
-            == "Enter the annual rate as a number.")
-        #expect(refusal(WealthModel.loanChanges(car, name: "", rate: "6", payment: "0", extra: "")) == "Enter the payment as a number.")
-    }
-
-    // MARK: Add loan
-
-    @Test func addLoanSendsAMonthlyLoanInTheAccountsCurrency() throws {
-        var draft = WealthModel.LoanDraft(name: " Car ", type: "lease", accountId: 4104, principal: "15,000", rate: "5.9",
-                                          payment: "352")
-        draft.start = APIDate.parse("2026-05-15")!
-        let input = try WealthModel.newLoan(draft, currency: "CAD").get()
-        #expect(input.name == "Car" && input.type == "lease" && input.accountId == 4104 && input.currency == "CAD")
-        #expect(input.principal == 15000 && input.annualRate == 5.9 && input.paymentAmount == 352)
-        #expect(input.startDate == "2026-05-15" && input.paymentFrequency == "monthly" && input.termMonths == nil)
-    }
-
-    @Test func addLoanNeedsAPaymentLargerThanTheFirstMonthsInterest() {
-        var draft = WealthModel.LoanDraft(name: "Car", principal: "12000", rate: "12", payment: "120")
-        // 12,000 at 12% a year is 120 of interest in the first month.
-        #expect(refusal(WealthModel.newLoan(draft, currency: "USD"))
-            == "Enter a monthly payment larger than the first month's interest.")
-        draft.payment = "121"
-        #expect((try? WealthModel.newLoan(draft, currency: "USD").get()) != nil)
-        draft.principal = ""
-        #expect(refusal(WealthModel.newLoan(draft, currency: "USD")) == "Enter the amount borrowed.")
+    @Test func loanKindReadsNewerLabelsAndOlderTypeKeys() throws {
+        // Newer servers send the label in both fields.
+        #expect(try kind(#""type":"Car loan","label":"Car loan","repayment":"standard""#) == "Car loan")
+        #expect(try kind(#""type":"Mortgage","label":"Mortgage","repayment":"standard""#) == "Mortgage")
+        #expect(try kind(#""type":"Dad's loan","label":"Dad's loan","repayment":"standard""#) == "Dad's loan")
+        #expect(try kind(#""type":"Loan","label":"Loan","repayment":"standard""#) == "Amortizing loan")
+        #expect(try kind(#""type":"Loan","label":"Loan","repayment":"balloon","residualValue":5000"#) == "Balloon loan")
+        // A "Lease" label paid down to 0 is still called a lease.
+        #expect(try kind(#""type":"Lease","label":"Lease","repayment":"standard""#) == "Lease")
+        // Older servers send a type key and no repayment.
+        #expect(try kind(#""type":"mortgage""#) == "Mortgage")
+        #expect(try kind(#""type":"lease""#) == "Lease")
+        #expect(try kind(#""type":"student_loan""#) == "Student loan")
+        #expect(try kind(#""type":"loan""#) == "Amortizing loan")
+        #expect(try kind(#""type":"loan","residualValue":4000"#) == "Balloon loan")
     }
 
     // MARK: Debts summary

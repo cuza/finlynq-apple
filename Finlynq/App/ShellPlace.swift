@@ -112,6 +112,7 @@ extension PlanSegment {
         case .route(.budget): self = .budget
         case .route(.bills): self = .bills
         case .route(.goals): self = .goals
+        case .route(.forecast): self = .forecast
         default: return nil
         }
     }

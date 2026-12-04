@@ -21,6 +21,14 @@ struct DebugRouteTests {
         #expect(unknown.tab == .home && unknown.pushed == nil)
     }
 
+    @Test func editorRoutesOpenTheirPage() {
+        #expect(DebugRoute("loan-edit:317").pushed == .loan(317) && DebugRoute("loan-edit:317").tab == .wealth)
+        #expect(DebugRoute("goal-edit:713").pushed == .goal(713) && DebugRoute("goal-complete:713").pushed == .goal(713))
+        let new = DebugRoute("loan-new")
+        #expect(new.sidebar == .route(.debts) && new.pushed == nil && new.phonePush == .debts)
+        #expect(DebugRoute("setup-categories").isStandalone)
+    }
+
     @Test func calendarOpensOnTheDay() throws {
         let route = DebugRoute("calendar:2026-11-06")
         #expect(route.tab == .activity && route.sidebar == .route(.activity))

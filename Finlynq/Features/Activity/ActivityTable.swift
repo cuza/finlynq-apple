@@ -2,8 +2,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Mac Activity (MacActivity.dc.html, MacCalendar.dc.html): the review banner, a bar with the month and filters, the
-/// table or the month calendar, and a footer with totals. Rows select natively: Command-click adds or removes a row,
+/// Mac Activity (MacActivity.dc.html, MacActivityDays.dc.html, MacCalendar.dc.html, MacActivityNew.dc.html): the
+/// review banner, a bar with the month and filters, the table (as a list, by day or the New list) or the month
+/// calendar, and a footer with totals. Rows select natively: Command-click adds or removes a row,
 /// Shift-click selects a range. One selected row shows in the window's inspector; several turn the inspector into the
 /// bulk editor. The single row is also the store's `selected`, so a narrower window's list shows the same transaction.
 struct ActivityTable: View {
@@ -14,14 +15,21 @@ struct ActivityTable: View {
     @State private var deleteTargets = Set<Int>()
     @State private var export: CSVFile?
     @State private var sortOrder = [KeyPathComparator(\Transaction.date, order: .reverse)]
+    @State private var newSortOrder = [KeyPathComparator(\Transaction.arrival, order: .reverse)]
+    /// The days folded in the By day view.
+    @State private var folded: Set<Date> = []
     /// The transaction a double-click opens as a page, as the account and category spending tables do.
     @State private var opened: AppRoute?
 
     var body: some View {
         VStack(spacing: 0) {
-            // MacCalendar has no review banner.
-            if !review.isEmpty && !store.showsCalendar { reviewBanner }
-            MacActivityBar(store: store, detail: store.showsCalendar ? MacCalendar.summary(store, session: session) : sortDescription)
+            // MacCalendar has no review banner; the New list has its own.
+            if store.mode == .new {
+                if !store.visible.isEmpty { newBanner }
+            } else if !review.isEmpty && !store.showsCalendar {
+                reviewBanner
+            }
+            MacActivityBar(store: store, detail: barDetail)
             if store.showsCalendar {
                 MacCalendar(store: store).loadsCalendarBudget(store)
             } else {
@@ -31,8 +39,10 @@ struct ActivityTable: View {
         }
         .macInspector { inspector }
         .onChange(of: store.visible.first?.id, initial: true) {
-            if store.selected == nil { store.selected = $1 }
-            if store.selection.isEmpty, let selected = store.selected { store.selection = [selected] }
+            // The New list holds other rows than the month, so a row picked there may be missing.
+            let missing = store.mode == .new && !store.visible.contains { $0.id == store.selected }
+            if store.selected == nil || missing { store.selected = $1 }
+            if store.selection.isEmpty || missing, let selected = store.selected { store.selection = [selected] }
         }
         .confirmationDialog(
             deleteTargets.count == 1 ? "Delete this transaction?" : "Delete \(deleteTargets.count) transactions?",
@@ -98,10 +108,26 @@ struct ActivityTable: View {
         .buttonStyle(.plain)
     }
 
+    /// The bar's note on the right.
+    private var barDetail: String {
+        switch store.mode {
+        case .calendar: MacCalendar.summary(store, session: session)
+        case .days: "Click a day to fold it"
+        case .new: "Newest arrival first \u{00B7} Backdated means dated over a week before it arrived"
+        case .list: sortDescription
+        }
+    }
+
     @ViewBuilder
     private var content: some View {
         if let message = store.error {
             EmptyState(title: "Couldn't load", message: message, symbol: "exclamationmark.triangle").frame(maxHeight: .infinity)
+        } else if store.loaded && store.visible.isEmpty && store.mode == .new && !store.hasFilters {
+            EmptyState(
+                title: "All caught up", message: "Transactions from a bank feed, an import or a rule show here until you review them.",
+                symbol: "checkmark.circle"
+            )
+            .frame(maxHeight: .infinity)
         } else if store.loaded && store.visible.isEmpty {
             EmptyState(
                 title: store.hasFilters ? "Nothing matches" : "No transactions this month",
@@ -110,7 +136,11 @@ struct ActivityTable: View {
             )
             .frame(maxHeight: .infinity)
         } else {
-            table
+            switch store.mode {
+            case .days: VStack(spacing: 0) { daysNote; styled(daysTable) }
+            case .new: styled(newTable)
+            default: styled(table)
+            }
         }
     }
 
@@ -130,35 +160,32 @@ struct ActivityTable: View {
                 Text(ActivityStore.dayTitle(row.day, abbreviated: true)).foregroundStyle(.secondary)
             }
             .width(min: 64, ideal: 90)
-            TableColumn("Payee", value: \.title) { row in Text(row.title).fontWeight(.medium).lineLimit(1) }
-            TableColumn("Category") { row in CategoryPill(transaction: row) }
-                .width(min: 120, ideal: 180)
-            TableColumn("Account", value: \.account) { row in AccountCell(transaction: row) }
-                .width(min: 100, ideal: 170)
-            TableColumn("Amount", value: \.amount) { row in
-                Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.medium).monospacedDigit()
-                    .foregroundStyle(row.amount > 0 && !row.isTransfer ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            rowColumns
+        }
+    }
+
+    /// The tables' shared look, right-click menu, double-click and Delete key.
+    private func styled(_ table: some View) -> some View {
+        table
+            .tableStyle(.inset(alternatesRowBackgrounds: true))
+            .environment(\.defaultMinListRowHeight, 32)
+            .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: Int.self) { ids in
+                rowMenu(ids)
+            } primaryAction: { ids in
+                if ids.count == 1, let id = ids.first { opened = .transaction(id) }
             }
-            .width(min: 90, ideal: 110)
-            // Numeric alignment puts the header over the right-aligned figures too.
-            .alignment(.numeric)
-        }
-        .tableStyle(.inset(alternatesRowBackgrounds: true))
-        .environment(\.defaultMinListRowHeight, 32)
-        .scrollContentBackground(.hidden)
-        .contextMenu(forSelectionType: Int.self) { ids in
-            rowMenu(ids)
-        } primaryAction: { ids in
-            if ids.count == 1, let id = ids.first { opened = .transaction(id) }
-        }
-        .onDeleteCommand { deleteTargets = store.selection }
+            .onDeleteCommand { deleteTargets = store.selection }
     }
 
     /// Right-click acts on the clicked rows: the whole selection when the click is inside it, else that row.
     @ViewBuilder
     private func rowMenu(_ ids: Set<Int>) -> some View {
         if !ids.isEmpty {
+            if store.mode == .new {
+                Button("Mark Reviewed") { Task { await store.markReviewed(ids: Array(ids), session: session) } }
+                Divider()
+            }
             Menu("Change Category") {
                 ForEach(session.categories) { category in
                     Button(category.displayName) { apply(.init(categoryId: category.id), to: ids) }
@@ -204,7 +231,17 @@ struct ActivityTable: View {
         let shown = store.visible.count
         let rows = picked
         return HStack(spacing: 16) {
-            if rows.count > 1 {
+            if store.mode == .new {
+                let days = store.visible.compactMap(\.arrivalDay)
+                let backdated = store.visible.filter(\.isBackdated).count
+                Text("\(shown) new").fontWeight(.semibold).foregroundStyle(Theme.text)
+                if let first = days.min(), let last = days.max() {
+                    let format = Date.FormatStyle.dateTime.month(.abbreviated).day()
+                    Text((first == last ? first.formatted(format) : "\(first.formatted(format)) to \(last.formatted(format))")
+                        + (backdated > 0 ? " \u{00B7} \(backdated) backdated" : ""))
+                        .foregroundStyle(Theme.secondary)
+                }
+            } else if rows.count > 1 {
                 Text("\(rows.count) of \(shown) selected").fontWeight(.semibold).foregroundStyle(Theme.text)
                 Text(ActivityBulkInspector.total(rows, rates: store.rates, currency: session.currency).native)
                     .monospacedDigit().foregroundStyle(Theme.secondary)
@@ -212,7 +249,7 @@ struct ActivityTable: View {
                 Text(shown == store.rows.count ? "\(shown) transactions" : "\(shown) of \(store.rows.count) transactions")
                     .foregroundStyle(Theme.secondary)
             }
-            ActivitySummary(store: store)
+            if store.mode != .new { ActivitySummary(store: store) }
             Spacer()
             Button("Export CSV") { export = CSVFile(text: ActivityModel.csv(store.visible)) }
                 .buttonStyle(.plain).fontWeight(.medium).foregroundStyle(Theme.accent)
@@ -222,6 +259,128 @@ struct ActivityTable: View {
         .padding(.horizontal, 16).frame(height: 34)
         .background(Theme.toolbar)
         .overlay(alignment: .top) { Divider() }
+    }
+}
+
+// MARK: By day and New (MacActivityDays.dc.html, MacActivityNew.dc.html)
+
+extension ActivityTable {
+    /// MacActivityNew's banner: how many rows are new, and Mark All Reviewed.
+    private var newBanner: some View {
+        let count = store.visible.count
+        return HStack(spacing: 10) {
+            Text("\(count)").font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(.white)
+                .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 20).background(Theme.accent, in: Capsule())
+            Text("\(count) new transaction\(count == 1 ? "" : "s")").fontWeight(.semibold).foregroundStyle(Theme.text)
+            Text("Arrived by bank feed, import or rule since you last reviewed. Editing a row also marks it reviewed.")
+                .foregroundStyle(Theme.secondary).lineLimit(1)
+            Spacer()
+            Button("Mark All Reviewed", systemImage: "checkmark") { Task { await store.markAllReviewed(session: session) } }
+                .help("Take every row shown off the New list")
+        }
+        .padding(.horizontal, 16).frame(height: 40)
+        .background(Theme.accentTint, ignoresSafeAreaEdges: [])
+        .overlay(alignment: .bottom) { Theme.accent.opacity(0.15).frame(height: 1) }
+    }
+
+    /// Payee, Category, Account and Amount, sortable, for the list and the New list.
+    @TableColumnBuilder<Transaction, KeyPathComparator<Transaction>>
+    private var rowColumns: some TableColumnContent<Transaction, KeyPathComparator<Transaction>> {
+        TableColumn("Payee", value: \.title) { Self.payee($0) }
+        TableColumn("Category") { row in CategoryPill(transaction: row) }
+            .width(min: 120, ideal: 180)
+        TableColumn("Account", value: \.account) { row in AccountCell(transaction: row) }
+            .width(min: 100, ideal: 170)
+        TableColumn("Amount", value: \.amount) { Self.amount($0) }
+            .width(min: 90, ideal: 110)
+            // Numeric alignment puts the header over the right-aligned figures too.
+            .alignment(.numeric)
+    }
+
+    private static func payee(_ row: Transaction) -> some View { Text(row.title).fontWeight(.medium).lineLimit(1) }
+
+    private static func amount(_ row: Transaction) -> some View {
+        Text(MoneyText.format(row.amount, currency: row.currency)).fontWeight(.medium).monospacedDigit()
+            .foregroundStyle(row.amount > 0 && !row.isTransfer ? AnyShapeStyle(Theme.positive) : AnyShapeStyle(.primary))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// MacActivityNew: when each row arrived and its own date, newest arrival first, with Mark Reviewed on each row.
+    private var newTable: some View {
+        Table(store.visible.sorted(using: newSortOrder), selection: selection, sortOrder: $newSortOrder) {
+            TableColumn("Arrived", value: \.arrival) { row in
+                Text(row.arrivalDay.map { ActivityStore.dayTitle($0, abbreviated: true) } ?? "").foregroundStyle(.secondary)
+            }
+            .width(min: 56, ideal: 72)
+            TableColumn("Date", value: \.date) { row in
+                HStack(spacing: 6) {
+                    Text(ActivityStore.dayTitle(row.day, abbreviated: true))
+                    if row.isBackdated {
+                        Text("Backdated").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.warning)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Theme.warningTint, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+            }
+            .width(min: 80, ideal: 140)
+            rowColumns
+            TableColumn("") { row in
+                Button { Task { await store.markReviewed(ids: [row.id], session: session) } } label: {
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                }
+                .controlSize(.small)
+                .help("Mark reviewed")
+                .accessibilityLabel("Mark \(row.title) reviewed")
+            }
+            .width(28)
+        }
+    }
+
+    /// MacActivityDays: a section per day, newest first, each heading with the day's count, money in, money out and
+    /// net. Click a heading to fold the day.
+    private var daysTable: some View {
+        Table(of: Transaction.self, selection: selection) {
+            TableColumn("Payee") { Self.payee($0) }
+            TableColumn("Category") { row in CategoryPill(transaction: row) }.width(min: 120, ideal: 180)
+            TableColumn("Account") { row in AccountCell(transaction: row) }.width(min: 100, ideal: 170)
+            TableColumn("Amount") { Self.amount($0) }.width(min: 90, ideal: 110).alignment(.numeric)
+        } rows: {
+            ForEach(ActivityModel.groupByDay(store.visible), id: \.day) { group in
+                Section(isExpanded: Binding { !folded.contains(group.day) } set: { open in
+                    if open { folded.remove(group.day) } else { folded.insert(group.day) }
+                }) {
+                    ForEach(group.rows) { TableRow($0) }
+                } header: {
+                    dayHeading(group.day, rows: group.rows)
+                }
+            }
+        }
+    }
+
+    private var daysNote: some View {
+        Text("Grouped by day, newest first. Day totals count income and spending in \(session.currency). Transfers, trades and "
+            + "uncategorized rows are counted but not added.")
+            .font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(1)
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// "Wednesday, Nov 4 · 3 transactions · In +₹361,592.00 · Out −₹14,250.48 · Net +₹347,341.52". In and Out show when
+    /// not zero, Net when both do.
+    private func dayHeading(_ day: Date, rows: [Transaction]) -> some View {
+        let total = store.dayTotal(day, rows: rows)
+        let money = { (value: Double) in MoneyText.format(value, currency: session.currency, signed: true) }
+        return HStack(spacing: 6) {
+            Text(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())).fontWeight(.semibold).foregroundStyle(Theme.text)
+            Text("\u{00B7} \(total.count) transaction\(total.count == 1 ? "" : "s")").foregroundStyle(Theme.secondary)
+            if total.income != 0 { Text("\u{00B7} In \(money(total.income))").foregroundStyle(Theme.positive) }
+            if total.spending != 0 { Text("\u{00B7} Out \(money(-total.spending))").foregroundStyle(Theme.negative) }
+            if total.income != 0 && total.spending != 0 {
+                Text("\u{00B7} Net \(money(total.net))").fontWeight(.semibold).foregroundStyle(Theme.text)
+            }
+        }
+        .monospacedDigit()
+        .accessibilityElement(children: .combine)
     }
 }
 

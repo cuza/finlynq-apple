@@ -3,10 +3,17 @@ import SwiftUI
 extension GoalStyle {
     /// The summed balance per day of the accounts in `ids`. Days before they held anything are padding, and would count
     /// the whole balance as this year's pace.
-    static func balance(_ series: [NetWorthHistory.Point], ids: Set<Int>) -> [(Date, Double)] {
-        series.compactMap { point -> (Date, Double)? in
+    static func balance(_ series: [NetWorthHistory.Point], ids: Set<Int>, goal: Goal? = nil) -> [(Date, Double)] {
+        // An account the goal counts part of adds only that part: of its balance, or of its growth since the start date
+        // (on top of its start balance, which `GoalModel.growthSeries` takes off).
+        let start = goal.flatMap(GoalModel.startDate).map { GoalModel.balances(before: $0, in: series) } ?? [:]
+        return series.compactMap { point -> (Date, Double)? in
             guard let members = point.members else { return nil }
-            return (point.day, members.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.value })
+            return (point.day, members.filter { ids.contains($0.id) }.reduce(0) { sum, member in
+                guard let goal, let link = GoalModel.partLink(goal, account: member.id) else { return sum + member.value }
+                let base = start[member.id] ?? 0
+                return sum + base + GoalModel.counted(member.value - base, link, goal: goal)
+            })
         }
         .drop { $0.1 == 0 }.map { $0 }
     }
@@ -35,6 +42,8 @@ struct MacGoals: View {
     @State private var sortOrder = [KeyPathComparator(\Row.deadline)]
     @State private var opened: AppRoute?
     @State private var pendingDelete: Goal?
+    /// The goal Mark Complete asks about.
+    @State private var completing: Goal?
     @State private var writeError: String?
     @State private var attempt = 0
 
@@ -67,6 +76,7 @@ struct MacGoals: View {
         } message: {
             Text(writeError ?? "")
         }
+        .completeGoalAlert($completing) { goal in write { try await session.api.updateGoal(GoalModel.toggleCompleted(goal)) } }
     }
 
     private func page(_ balance: [(Date, Double)]?) -> some View {
@@ -197,7 +207,7 @@ struct MacGoals: View {
             Button("Open") { opened = .goal(goal.id) }
             Button("Edit Goal\u{2026}") { present(.editGoal(goal)) }
             Button(completed ? "Mark Active" : "Mark Complete") {
-                write { try await session.api.updateGoal(GoalModel.toggleCompleted(goal)) }
+                if completed { write { try await session.api.updateGoal(GoalModel.toggleCompleted(goal)) } } else { completing = goal }
             }
             Divider()
             Button("Delete Goal\u{2026}", role: .destructive) { pendingDelete = goal }

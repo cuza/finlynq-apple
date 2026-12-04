@@ -10,6 +10,14 @@ nonisolated enum ActivityModel {
         Dictionary(grouping: rows, by: \.day).map { (day: $0.key, rows: $0.value) }.sorted { $0.day > $1.day }
     }
 
+    /// The New list's days: by the UTC day each row arrived, newest first, with rows newest arrival first. Rows
+    /// without an arrival time go last.
+    static func groupByArrival(_ rows: [Transaction]) -> [(day: Date, rows: [Transaction])] {
+        let sorted = rows.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+        return Dictionary(grouping: sorted) { $0.arrivalDay ?? .distantPast }
+            .map { (day: $0.key, rows: $0.value) }.sorted { $0.day > $1.day }
+    }
+
     // Spent, income and net in the display currency. Transfers and `categoryType == "R"` rows are left out.
     // swiftlint:disable:next large_tuple
     static func monthTotals(_ rows: [Transaction], rates: Rates) -> (spent: Double, income: Double, net: Double) {
@@ -72,6 +80,9 @@ nonisolated enum ActivityModel {
 
     /// Export file name for a month, "Finlynq YYYY-MM.csv", in a fixed format so no locale puts a slash in it.
     static func exportName(month: Date) -> String { "Finlynq \(APIDate.string(month).prefix(7)).csv" }
+
+    /// The first day of the month containing `date`.
+    static func month(of date: Date) -> Date { Calendar(identifier: .gregorian).dateInterval(of: .month, for: date)?.start ?? date }
 
     /// First and last day of the month containing `date`, as `YYYY-MM-DD`.
     static func bounds(of date: Date) -> (start: String, end: String) {

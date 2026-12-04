@@ -63,6 +63,9 @@ struct TransactionDetailView: View {
                     )
                 }
                 suggestions
+                if !compact, let merchant = MerchantCategory.label(transaction.merchantCategoryCode) {
+                    Text("Merchant category \(merchant)").font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
+                }
                 if let error = editor.error {
                     Text(error).font(DetailFont.small).foregroundStyle(Theme.negative).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -254,6 +257,11 @@ struct TransactionDetailView: View {
                       labelWidth: labelWidth, rowHeight: rowHeight) { withAnimation { scroll.scrollTo(id: "tags", anchor: .top) } }
                 .id("tags")
                 .zIndex(1)
+            // MacActivityNew's inspector: the merchant category code, read only.
+            if compact, let merchant = MerchantCategory.label(transaction.merchantCategoryCode) {
+                Divider()
+                field("Merchant") { Text(merchant).foregroundStyle(Theme.text) }
+            }
         }
         .padding(.horizontal, compact ? 12 : 16)
         .padding(.vertical, compact ? 2 : 0)

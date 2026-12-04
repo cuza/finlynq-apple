@@ -1,0 +1,1 @@
+{"success":true,"data":{"snapshots":[{"id":1,"name":"Baseline, November 2026","scenarioId":null,"currency":"INR","startMonth":"2026-12","months":60,"inputsAsOf":"2026-11-09T12:00:00.000Z","resultSchemaVersion":1,"engineVersion":1,"createdBy":"user","createdAt":"2026-11-09T12:05:00.000Z","unreadable":false}],"locked":false}}

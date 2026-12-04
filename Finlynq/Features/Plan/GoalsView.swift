@@ -164,15 +164,19 @@ enum GoalStyle {
     static func subtitle(_ goal: Goal) -> String {
         let type = GoalModel.typeName(goal.type)
         let accounts = goal.accounts ?? []
+        // "Savings · 60% of Savings" for a goal that counts part of an account.
+        if accountIds(goal).contains(where: { GoalModel.partLink(goal, account: $0) != nil }) {
+            return [type, GoalModel.countsText(goal)].joined(separator: " \u{00B7} ")
+        }
         if accounts.count == 1, accounts[0].caseInsensitiveCompare(type) == .orderedSame { return "\(accounts[0]) account" }
         return ([type] + accounts).joined(separator: " \u{00B7} ")
     }
 
     static func deadline(_ goal: Goal) -> Date? { goal.deadline.flatMap(APIDate.parse) }
 
-    static func accountIds(_ goal: Goal) -> [Int] { goal.accountIds ?? goal.accountId.map { [$0] } ?? [] }
+    static func accountIds(_ goal: Goal) -> [Int] { GoalModel.accountIds(goal) }
 
-    /// The other open goals linked to one of `goal`'s accounts, which count the same money.
+    /// The other open goals linked to one of `goal`'s accounts.
     static func sharing(_ goal: Goal, in goals: [Goal]) -> [Goal] {
         let ids = Set(accountIds(goal))
         return goals.filter { $0.id != goal.id && $0.status != "completed" && !ids.isDisjoint(with: accountIds($0)) }
@@ -182,7 +186,7 @@ enum GoalStyle {
 struct GoalCard: View {
     let goal: Goal
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Other goals counting the same account's money.
+    /// Other open goals linked to one of this goal's accounts.
     var sharing: [Goal] = []
     /// Outlined in the accent, for the goal shown beside the list.
     var selected = false
@@ -234,7 +238,7 @@ struct GoalCard: View {
                 if !sharing.isEmpty {
                     let account = goal.accounts?.first ?? "an account"
                     // A growth goal counts only what the account gained, so the amounts differ.
-                    let same = ([goal] + sharing).contains(where: \.isGrowth)
+                    let same = ([goal] + sharing).contains(where: \.isGrowth) || !sharing.contains { GoalModel.countsSame(goal, $0) }
                         ? "" : " Both count the same \(amounts.current.wholeMoney(amounts.currency))."
                     SharedBalanceNote(text: "Shares \(account) with \(sharing.map(\.displayName).joined(separator: ", "))." + same)
                 }

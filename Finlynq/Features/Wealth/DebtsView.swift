@@ -52,6 +52,7 @@ struct DebtsView: View {
         #endif
         .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
         .task(id: session.revision) { await load() }
+        .debugOpen("loan-new", when: data != nil) { present(.addLoan) }
         .refreshable { await load() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

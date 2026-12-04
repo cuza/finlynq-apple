@@ -318,6 +318,17 @@ nonisolated struct Rule: Decodable, Identifiable, Hashable {
     }
 }
 
+extension Rule {
+    /// The rule `POST /api/rules/catch-all` makes, known by its shape as the server knows it: one "amount between"
+    /// condition covering every amount the server stores (up to 1e12 either way) and a set-category action. A renamed
+    /// one still counts.
+    var isCatchAll: Bool {
+        guard conditions.all.count == 1, let condition = conditions.all.first, condition.field == "amount", condition.op == "between",
+              let min = condition.min, let max = condition.max, min <= -1e12, max >= 1e12 else { return false }
+        return actions.contains { $0.kind == "set_category" }
+    }
+}
+
 nonisolated struct RuleInput: Encodable {
     var name: String
     var conditions: Rule.Conditions

@@ -75,7 +75,13 @@ struct FinlynqApp: App {
     private var screen: some View {
         #if DEBUG
         if let route = DebugRoute.current, route.isStandalone {
-            Group { if route.name == "setup" { SetupView(model: .debugAccountsStep) } else { SignInView() } }
+            Group {
+                switch route.name {
+                case "setup": SetupView(model: .debugAccountsStep)
+                case "setup-categories": SetupView(model: .debugCategoriesStep)
+                default: SignInView()
+                }
+            }
                 .onAppear { DebugRoute.markReady() }
         } else {
             stateScreen

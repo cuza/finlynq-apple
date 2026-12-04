@@ -45,7 +45,7 @@ struct RootView: View {
         init(sidebar: SidebarItem) {
             switch sidebar {
             case .route(.activity): self = .activity
-            case .route(.budget), .route(.bills), .route(.goals): self = .plan
+            case .route(.budget), .route(.bills), .route(.goals), .route(.forecast): self = .plan
             case .route(.accounts), .route(.investments), .route(.debts), .account: self = .wealth
             case .route(.insights): self = .insights
             default: self = .home
@@ -61,7 +61,7 @@ struct RootView: View {
             switch tab {
             case .home: self = .route(.home)
             case .activity: self = .route(.activity)
-            case .plan: self = .route(segment == .bills ? .bills : segment == .goals ? .goals : .budget)
+            case .plan: self = .route([PlanSegment.bills: AppRoute.bills, .goals: .goals, .forecast: .forecast][segment] ?? .budget)
             case .wealth: self = .route(.accounts)
             case .insights: self = .route(.insights)
             }
@@ -78,10 +78,8 @@ struct RootView: View {
             place.showsSettings = route.sheet == .settings
             _place = State(initialValue: place)
             let activity = ActivityStore()
-            activity.showsCalendar = route.name == "calendar" || route.calendarDay != nil
-            if let day = route.calendarDay {
-                activity.monthFilter = Calendar(identifier: .gregorian).dateInterval(of: .month, for: day)?.start ?? activity.month
-            }
+            activity.mode = route.activityMode
+            if let day = route.calendarDay { activity.monthFilter = ActivityModel.month(of: day) }
             _activity = State(initialValue: activity)
         }
         #endif
@@ -202,7 +200,6 @@ struct RootView: View {
         .measuresLayoutWidth()
     }
     #endif
-
     private var split: some View {
         NavigationSplitView {
             ScrollViewReader { proxy in
@@ -213,6 +210,7 @@ struct RootView: View {
                         row("Budget", "chart.bar.doc.horizontal", .route(.budget))
                         row("Bills", "calendar", .route(.bills))
                         row("Goals", "target", .route(.goals))
+                        row("Forecast", "chart.line.uptrend.xyaxis", .route(.forecast))
                     }
                     Section("Wealth") {
                         row("Accounts", "building.columns", .route(.accounts))
@@ -249,6 +247,7 @@ struct RootView: View {
                     case .route(.budget): BudgetView()
                     case .route(.bills): BillsView()
                     case .route(.goals): GoalsView()
+                    case .route(.forecast): ForecastView()
                     case .route(.insights): InsightsView()
                     case .route(let route): PlaceholderView(title: route.title)
                     // One view per account, so picking another account loads it instead of keeping the last one's data.
@@ -304,7 +303,7 @@ struct RootView: View {
             #if os(macOS)
             if path.count == place.detailPath.count + 1, let route = path.lastRoute {
                 switch route {
-                case .home, .activity, .budget, .bills, .goals, .accounts, .investments, .debts, .insights:
+                case .home, .activity, .budget, .bills, .goals, .forecast, .accounts, .investments, .debts, .insights:
                     return openSidebarPage(route)
                 case .loan(let id) where place.sidebar != .route(.debts) && detailWide:
                     openSidebarPage(.debts)
@@ -443,6 +442,7 @@ struct RouteDestination: View {
         case .applePay: ApplePaySetupView()
         case .categories: CategoriesListView()
         case .payeesTags: PayeesTagsView()
+        case .rules: RulesListView()
         default: PlaceholderView(title: route.title)
         }
     }

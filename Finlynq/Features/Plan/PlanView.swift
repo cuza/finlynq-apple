@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Plan's three pages. iPhone shows them under one "Plan" title with a segmented control; iPad and Mac list them
+/// Plan's four pages. iPhone shows them under one "Plan" title with a segmented control; iPad and Mac list them
 /// in the sidebar, so each page stands alone there.
 enum PlanSegment: Hashable {
-    case budget, bills, goals
+    case budget, bills, goals, forecast
 
-    static let options: [(PlanSegment, String)] = [(.budget, "Budget"), (.bills, "Bills"), (.goals, "Goals")]
+    static let options: [(PlanSegment, String)] = [(.budget, "Budget"), (.bills, "Bills"), (.goals, "Goals"), (.forecast, "Forecast")]
 }
 
 /// The iPhone Plan tab (Plan.dc.html, Bills.dc.html, Goals.dc.html).
@@ -19,6 +19,7 @@ struct PlanView: View {
             case .budget: BudgetView(segment: $segment)
             case .bills: BillsView(segment: $segment)
             case .goals: GoalsView(segment: $segment)
+            case .forecast: ForecastView(segment: $segment)
             }
         }
         .routeDestinations()

@@ -23,6 +23,11 @@ enum RuleText {
     }
 
     static func summary(_ rule: Rule, categories: [Category], accounts: [Account]) -> String {
+        // The server names the catch-all's category Uncategorized and makes it when missing.
+        if rule.isCatchAll {
+            let category = rule.actions.first { $0.kind == "set_category" }?.categoryId
+            return "Categorize as \(categories.first { $0.id == category }?.displayName ?? "Uncategorized")"
+        }
         let when = rule.conditions.all.map { condition($0, accounts: accounts) }.joined(separator: " and ")
         let then = rule.actions.map { action($0, categories: categories, accounts: accounts) }.joined(separator: ", ")
         return "When \(when), \(then)"
@@ -39,6 +44,7 @@ enum RuleText {
             return "\(field) is between \(condition.min.map(number) ?? "?") and \(condition.max.map(number) ?? "?")"
         }
         let tests = [
+            "in": "is one of \(value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", "))",
             "contains": "contains \"\(value)\"", "exact": "is \"\(value)\"", "regex": "matches \(value)",
             "gt": "is over \(value)", "lt": "is under \(value)", "eq": "is \(value)", "is": "is \(value)", "is_not": "isn't \(value)"
         ]
@@ -139,20 +145,14 @@ struct RulesListView: View {
     /// Switches the user flipped, shown before the reload confirms them.
     @State private var active: [Int: Bool] = [:]
     @State private var error: String?
+    /// What adding the catch-all rule did, shown in place of its card.
+    @State private var added: String?
 
     var body: some View {
         Reloader(id: "\(session.revision)|\(attempt)", source: "rules") {
             RuleText.sorted(try await session.api.rules())
         } content: { rules in
-            if rules.isEmpty {
-                EmptyState(
-                    title: "No rules yet",
-                    message: "Rules categorize new transactions as they come in. Make one from a transaction's category.",
-                    symbol: "slider.horizontal.3"
-                )
-            } else {
-                list(rules)
-            }
+            list(rules)
         }
         .background(Theme.page)
         .navigationTitle("Auto-categorize rules")
@@ -165,14 +165,26 @@ struct RulesListView: View {
                     .font(.footnote).foregroundStyle(Theme.secondary)
                     .padding(.horizontal, 4)
                 if let error { InlineError(message: error) { self.error = nil; attempt += 1 } }
-                VStack(spacing: 0) {
-                    ForEach(rules) { rule in
-                        row(rule)
-                        if rule.id != rules.last?.id { Divider() }
-                    }
+                if let added {
+                    Label(added, systemImage: "checkmark").font(.footnote).foregroundStyle(Theme.positive)
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.positiveTint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                } else if !rules.contains(where: \.isCatchAll) {
+                    CatchAllCard { added = $0 }.padding(14).settingsCard()
                 }
-                .padding(.horizontal, 14)
-                .settingsCard()
+                if rules.isEmpty {
+                    Text("No rules yet. Rules categorize new transactions as they come in. Make one from a transaction's category.")
+                        .font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(rules) { rule in
+                            row(rule)
+                            if rule.id != rules.last?.id { Divider() }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .settingsCard()
+                }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
@@ -183,8 +195,11 @@ struct RulesListView: View {
         return Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(rule.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                Text(RuleText.summary(rule, categories: session.categories, accounts: session.accounts))
-                    .font(.footnote).foregroundStyle(Theme.secondary)
+                HStack(spacing: 6) {
+                    if rule.isCatchAll { Chip(text: "Catch-all", tint: Theme.secondary, background: Theme.fill) }
+                    Text(RuleText.summary(rule, categories: session.categories, accounts: session.accounts))
+                }
+                .font(.footnote).foregroundStyle(Theme.secondary)
             }
         }
         .tint(Theme.positiveBar)

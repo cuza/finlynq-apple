@@ -34,7 +34,9 @@ struct GoalsDraftTests {
         #expect(body["name"] as? String == "Emergency fund" && body["targetAmount"] as? Double == 12000)
         // In the account list's order, so the first sets the currency, with ids it doesn't have kept last.
         #expect(body["accountIds"] as? [Int] == [4100, 4102, 9001])
-        #expect(body.keys.sorted() == ["accountIds", "name", "targetAmount", "type"])
+        #expect(body.keys.sorted() == ["accountIds", "accountLinks", "name", "targetAmount", "type"])
+        // Each account counts in full until the form sets an amount or a percent.
+        #expect((body["accountLinks"] as? [[String: Any]])?.map { $0.keys.sorted() } == [["accountId"], ["accountId"], ["accountId"]])
     }
 
     @Test func aNewGrowthGoalCarriesItsModeStartDateAndTargetDate() throws {
@@ -97,7 +99,82 @@ struct GoalsDraftTests {
         #expect(GoalModel.toggleCompleted(open).status == "completed" && GoalModel.toggleCompleted(done).status == "active")
         let link = GoalModel.link(open, linked: [4100], account: 4102)
         #expect(link.accountIds == [4100, 4102])
-        #expect(try json(link).keys.sorted() == ["accountIds", "id"])
+        #expect(try json(link).keys.sorted() == ["accountIds", "accountLinks", "id"])
+    }
+
+    /// One linked account's `accountLinks` entry as the server sends it.
+    private func link(_ account: Int, _ kind: String? = nil, _ value: Double? = nil, counted: Double = 0, over: Bool? = false) -> String {
+        let allocation = kind.map { #""allocationKind":"\#($0)","allocationValue":\#(value ?? 0),"allocationApplied":true"# }
+            ?? #""allocationKind":null,"allocationValue":null,"allocationApplied":false"#
+        let claims = over.map { #"{"claimed":0,"unallocated":0,"percentClaimed":0,"overAllocated":\#($0),"goalCount":2}"# } ?? "null"
+        return #"{"accountId":\#(account),\#(allocation),"countedAmount":\#(counted),"claims":\#(claims)}"#
+    }
+
+    /// A goal linked to `accounts`, with their `accountLinks` entries.
+    private func linked(_ id: Int, target: Double = 10000, current: Double = 0, _ accounts: [Int], _ entries: String...) throws -> Goal {
+        let ids = accounts.map(String.init).joined(separator: ",")
+        return try goal(id, "Goal \(id)", target: target, current: current,
+                        #""accountIds":[\#(ids)],"accountLinks":[\#(entries.joined(separator: ","))]"#)
+    }
+
+    /// Each entry of a request's `accountLinks`.
+    private func sentLinks(_ body: some Encodable) throws -> [[String: Any]] {
+        try json(body)["accountLinks"] as? [[String: Any]] ?? []
+    }
+
+    @Test func anEditKeepsWhatEachLinkedAccountCounts() throws {
+        let saved = try linked(7, [4101, 4102], link(4101, "percent", 40), link(4102))
+        var draft = GoalDraft(goal: saved, today: today)
+        draft.target = "6000"
+        draft.accountIds.insert(4100)
+        let update = try #require(draft.update(id: 7, accounts: [4100, 4101, 4102]))
+        #expect(update.accountIds == [4100, 4101, 4102], "older servers read the ids")
+        let sent = try sentLinks(update)
+        #expect(sent.map { $0["accountId"] as? Int } == [4100, 4101, 4102])
+        #expect(sent[1]["allocationKind"] as? String == "percent" && sent[1]["allocationValue"] as? Double == 40)
+        // A new link and a whole-account link send only the account, which counts it in full.
+        #expect(sent[0].keys.sorted() == ["accountId"] && sent[2].keys.sorted() == ["accountId"])
+        draft.accountIds = [4102]
+        #expect(try sentLinks(try #require(draft.update(id: 7, accounts: []))).map { $0.keys.sorted() } == [["accountId"]])
+    }
+
+    @Test func linkAnAccountKeepsTheOtherLinksAllocations() throws {
+        let saved = try linked(7, [4101], link(4101, "amount", 1500))
+        let sent = try sentLinks(GoalModel.link(saved, linked: [4101], account: 4102))
+        #expect(sent.count == 2 && sent[0]["allocationKind"] as? String == "amount" && sent[0]["allocationValue"] as? Double == 1500)
+        #expect(sent[1].keys.sorted() == ["accountId"] && sent[1]["accountId"] as? Int == 4102)
+    }
+
+    @Test func goalsThatSplitAnAccountAddTheirParts() throws {
+        // A $5,000 account split 60/40 between two goals.
+        let fund = try linked(1, current: 3000, [4101], link(4101, "percent", 60, counted: 3000))
+        let trip = try linked(2, current: 2000, [4101], link(4101, "percent", 40, counted: 2000))
+        #expect(GoalModel.totals([fund, trip], today: today).saved == 5000)
+        #expect(!GoalModel.countsSame(fund, trip))
+        #expect(GoalModel.partLink(fund, account: 4101)?.allocationValue == 60)
+        // Both counting the whole account: the server flags it, and the balance counts once.
+        let wholeFund = try linked(1, current: 5000, [4101], link(4101, counted: 5000, over: true))
+        let wholeTrip = try linked(2, current: 5000, [4101], link(4101, counted: 5000, over: true))
+        #expect(GoalModel.totals([wholeFund, wholeTrip], today: today).saved == 5000)
+        #expect(GoalModel.countsSame(wholeFund, wholeTrip) && GoalModel.partLink(wholeFund, account: 4101) == nil)
+        // One goal counts all of it, the other 40%: the 40% is inside the whole.
+        #expect(GoalModel.totals([wholeFund, trip], today: today).saved == 5000 && GoalModel.countsSame(wholeFund, trip))
+        // Two $3,000 amounts on the $5,000 account claim more than it holds; each counts $3,000 of the same money.
+        let first = try linked(1, current: 3000, [4101], link(4101, "amount", 3000, counted: 3000, over: true))
+        let second = try linked(2, current: 3000, [4101], link(4101, "amount", 3000, counted: 3000, over: true))
+        #expect(GoalModel.totals([first, second], today: today).saved == 3000 && GoalModel.countsSame(first, second))
+        // A goal with a second, unshared account adds it in full.
+        let both = try linked(3, current: 3800, [4101, 4100], link(4101, "percent", 60, counted: 3000), link(4100, counted: 800))
+        #expect(GoalModel.totals([both, trip], today: today).saved == 5800)
+    }
+
+    @Test func aPartLinkCountsItsShareOfABalance() throws {
+        let fund = try linked(1, [4101, 4102], link(4101, "percent", 60), link(4102, "amount", 1500))
+        let percent = try #require(GoalModel.partLink(fund, account: 4101))
+        let amount = try #require(GoalModel.partLink(fund, account: 4102))
+        #expect(GoalModel.counted(5000, percent, goal: fund) == 3000)
+        #expect(GoalModel.counted(5000, amount, goal: fund) == 1500 && GoalModel.counted(900, amount, goal: fund) == 900)
+        #expect(GoalModel.counted(-200, amount, goal: fund) == 0, "an amount never counts below 0")
     }
 
     @Test func macTotalsCountSharedAccountsOnce() throws {
@@ -127,5 +204,80 @@ struct GoalsDraftTests {
         #expect(rows[1].needed == -1 && rows[1].neededText == "No date" && rows[1].deadline == .distantFuture)
         #expect(rows[1].name == "Goal 2" && rows[1].progress == 1.2)
         #expect(rows[2].neededText == "Completed")
+    }
+
+    // MARK: Part of an account
+
+    @Test func theEditorSendsWhatEachAccountCounts() throws {
+        var draft = GoalDraft(goal: nil, today: today)
+        (draft.name, draft.target, draft.accountIds) = ("Trip", "5000", [4100, 4101])
+        draft.allocations[4101] = GoalAllocation(kind: .percent, value: "60")
+        var links = try sentLinks(try #require(draft.input(accounts: [4100, 4101])))
+        #expect(links[0].keys.sorted() == ["accountId"])
+        #expect(links[1]["allocationKind"] as? String == "percent" && links[1]["allocationValue"] as? Double == 60)
+        draft.allocations[4100] = GoalAllocation(kind: .amount, value: "1500")
+        links = try sentLinks(try #require(draft.input(accounts: [4100, 4101])))
+        #expect(links[0]["allocationKind"] as? String == "amount" && links[0]["allocationValue"] as? Double == 1500)
+        // A value the server refuses stops Save, with a message under the account.
+        draft.allocations[4101]?.value = "120"
+        #expect(!draft.canSave && draft.allocations[4101]?.problem == "Enter a percent above 0, up to 100.")
+        // Not once the account is unlinked; and Whole sends only the account, whatever was typed before.
+        draft.accountIds.remove(4101)
+        draft.allocations[4100]?.kind = .whole
+        #expect(draft.canSave)
+        #expect(try sentLinks(try #require(draft.update(id: 9, accounts: [4100, 4101]))).map { $0.keys.sorted() } == [["accountId"]])
+        // An edit opens with what each account counts.
+        let saved = try linked(7, [4101], link(4101, "amount", 1500))
+        #expect(GoalDraft(goal: saved, today: today).allocations[4101] == GoalAllocation(kind: .amount, value: "1500"))
+    }
+
+    /// The editor's draft for a balance goal counting `allocation` of account 4101.
+    private func counting(_ allocation: GoalAllocation?) -> GoalDraft {
+        var draft = GoalDraft(goal: nil, today: today)
+        draft.accountIds = [4101]
+        draft.allocations[4101] = allocation
+        return draft
+    }
+
+    @Test func theOverClaimCheckAddsUpEveryGoalsShare() throws {
+        // Trip to Japan counts 70% of a $5,000 account, so 50% more is 120%: a warning, never a refusal.
+        let trip = try linked(2, [4101], link(4101, "percent", 70, counted: 3500))
+        var claim = GoalModel.claim(account: 4101, balance: 5000, draft: counting(GoalAllocation(kind: .percent, value: "50")),
+                                    editing: 1, goals: [trip])
+        #expect(claim.percent == 120 && claim.claimed == 6000 && claim.goals == 2 && claim.over)
+        claim = GoalModel.claim(account: 4101, balance: 5000, draft: counting(GoalAllocation(kind: .percent, value: "30")),
+                                editing: 1, goals: [trip])
+        #expect(!claim.over && claim.unclaimed == 0)
+        // Two goals counting the whole account claim 200%.
+        let whole = try linked(3, [4101], link(4101, counted: 5000))
+        claim = GoalModel.claim(account: 4101, balance: 5000, draft: counting(nil), editing: nil, goals: [whole])
+        #expect(claim.percent == 200 && claim.over)
+        // The goal being edited counts its new value only, and completed goals claim nothing.
+        let doneLink = link(4101, counted: 5000)
+        let done = try goal(4, "Done", target: 1, status: "completed", #""accountIds":[4101],"accountLinks":[\#(doneLink)]"#)
+        claim = GoalModel.claim(account: 4101, balance: 5000, draft: counting(GoalAllocation(kind: .amount, value: "1500")),
+                                editing: 2, goals: [trip, done])
+        #expect(claim.claimed == 1500 && claim.percent == 0 && claim.goals == 1 && claim.unclaimed == 3500 && !claim.over)
+    }
+
+    @MainActor
+    @Test func goalsSayWhatTheyCountAndHowFarFromTheTargetTheyAre() throws {
+        let fund = try goal(1, "Emergency fund", target: 939200, current: 292775, #"""
+        "accountIds":[4101,4100],"accountLinks":[{"accountId":4101,"accountName":"Savings","allocationKind":"amount",\#
+        "allocationValue":250000,"allocationApplied":true,"countedAmount":250000,"accountBalance":310400,"accountCurrency":"USD"},\#
+        {"accountId":4100,"accountName":"Chequing","allocationKind":"percent","allocationValue":50,"allocationApplied":true,\#
+        "countedAmount":42775,"accountBalance":85550,"accountCurrency":"USD",\#
+        "claims":{"overAllocated":true,"claimed":102660,"percentClaimed":120}}]
+        """#)
+        #expect(GoalModel.countsText(fund) == "\(250000.0.wholeMoney("USD")) of Savings, 50% of Chequing")
+        #expect(GoalDetailView.partLine(fund, account: 4100) == "50% of \(85550.0.money("USD"))")
+        let trip = try linked(3, [4100], link(4100, "percent", 70))
+        #expect(GoalDetailView.overClaimNotes(fund, sharing: [trip]) == [
+            "Goals count 120% of Chequing. Goal 3 counts 70% of it, so lower one of them to stop counting the same money twice."
+        ])
+        #expect(GoalModel.completeMessage(fund) == "It's at 31%, \(292775.0.wholeMoney("USD")) of \(939200.0.wholeMoney("USD")), "
+            + "so it's short of its target. It moves to completed goals, and you can mark it active again any time.")
+        let reached = try goal(2, "Car", target: 1000, current: 1200)
+        #expect(GoalModel.completeMessage(reached) == "It moves to completed goals, and you can mark it active again any time.")
     }
 }

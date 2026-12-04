@@ -18,18 +18,37 @@
       "Savings"
     ],
     "accountName": "Savings",
-    "currentAmount": 3117.28,
-    "progress": 31.2,
-    "percentComplete": 31.2,
-    "remaining": 6882.72,
+    "currentAmount": 1870.37,
+    "progress": 18.7,
+    "percentComplete": 18.7,
+    "remaining": 8129.63,
     "monthlyNeeded": 0,
     "displayCurrency": "INR",
     "targetAmountDisplay": 939200.01,
-    "currentAmountDisplay": 292774.94,
+    "currentAmountDisplay": 175665.15,
     "progressMode": "balance",
     "startDate": null,
     "startAmount": null,
-    "balanceNow": 3117.28
+    "balanceNow": 3117.28,
+    "accountLinks": [
+      {
+        "accountId": 4101,
+        "accountName": "Savings",
+        "allocationKind": "percent",
+        "allocationValue": 60,
+        "allocationApplied": true,
+        "countedAmount": 1870.37,
+        "accountCurrency": "USD",
+        "accountBalance": 3117.28,
+        "claims": {
+          "claimed": 3117.28,
+          "unallocated": 0,
+          "percentClaimed": 100,
+          "overAllocated": false,
+          "goalCount": 2
+        }
+      }
+    ]
   },
   {
     "id": 714,
@@ -50,18 +69,37 @@
       "Savings"
     ],
     "accountName": "Savings",
-    "currentAmount": 3117.28,
-    "progress": 62.3,
-    "percentComplete": 62.3,
-    "remaining": 1882.72,
-    "monthlyNeeded": 470.68,
+    "currentAmount": 1246.91,
+    "progress": 24.9,
+    "percentComplete": 24.9,
+    "remaining": 3753.09,
+    "monthlyNeeded": 938.27,
     "displayCurrency": "INR",
     "targetAmountDisplay": 469600.01,
-    "currentAmountDisplay": 292774.94,
+    "currentAmountDisplay": 117109.79,
     "progressMode": "balance",
     "startDate": null,
     "startAmount": null,
-    "balanceNow": 3117.28
+    "balanceNow": 3117.28,
+    "accountLinks": [
+      {
+        "accountId": 4101,
+        "accountName": "Savings",
+        "allocationKind": "percent",
+        "allocationValue": 40,
+        "allocationApplied": true,
+        "countedAmount": 1246.91,
+        "accountCurrency": "USD",
+        "accountBalance": 3117.28,
+        "claims": {
+          "claimed": 3117.28,
+          "unallocated": 0,
+          "percentClaimed": 100,
+          "overAllocated": false,
+          "goalCount": 2
+        }
+      }
+    ]
   },
   {
     "id": 715,
@@ -93,6 +131,25 @@
     "progressMode": "growth",
     "startDate": "2026-06-01",
     "startAmount": 7536.72,
-    "balanceNow": 20789.37
+    "balanceNow": 20789.37,
+    "accountLinks": [
+      {
+        "accountId": 4102,
+        "accountName": "Brokerage",
+        "allocationKind": null,
+        "allocationValue": null,
+        "allocationApplied": false,
+        "countedAmount": 13252.65,
+        "accountCurrency": "USD",
+        "accountBalance": 20789.37,
+        "claims": {
+          "claimed": 13252.65,
+          "unallocated": 7536.72,
+          "percentClaimed": 0,
+          "overAllocated": false,
+          "goalCount": 1
+        }
+      }
+    ]
   }
 ]

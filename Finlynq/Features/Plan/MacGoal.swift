@@ -46,11 +46,13 @@ struct MacGoal: View {
         }
     }
 
-    /// "Savings goal · linked to Savings · in INR".
+    /// "Savings goal · linked to Savings · in INR", or "counts 60% of Savings" when it counts part of an account.
     private var subtitle: String {
         let accounts = goal.accounts ?? []
+        let part = GoalStyle.accountIds(goal).contains { GoalModel.partLink(goal, account: $0) != nil }
         return ["\(GoalModel.typeName(goal.type)) goal",
-                accounts.isEmpty ? "no linked accounts" : "linked to " + accounts.joined(separator: ", "),
+                accounts.isEmpty ? "no linked accounts"
+                    : part ? "counts " + GoalModel.countsText(goal) : "linked to " + accounts.joined(separator: ", "),
                 "in \(currency)"].joined(separator: " \u{00B7} ")
     }
 
@@ -188,19 +190,22 @@ struct MacGoal: View {
                                                        isInvestment: account.isInvestment)
                             IconTile(symbol: symbol, tint: Theme.positive, background: Theme.positiveTint, size: 30)
                             let now = data.accountBalances[account.id]
+                            // What the goal counts of the account (its balance, or its growth), when that is part of it.
+                            let counted = GoalModel.partLink(goal, account: account.id)?.countedAmount.map { GoalModel.shown($0, goal) }
                             // A growth goal's account shows its balance then and now, and what it gained.
                             let then = start == nil ? nil : data.startBalances[account.id]
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(account.displayName).fontWeight(.semibold)
                                 let change = then.map { "\($0.wholeMoney(currency)) then \u{00B7} \((now ?? 0).wholeMoney(currency)) now" }
-                                Text(change ?? account.group)
+                                Text(change ?? GoalDetailView.partLine(goal, account: account.id) ?? account.group)
                                     .font(.caption).foregroundStyle(Theme.secondary)
                             }
                             Spacer()
                             if let then, let now {
-                                Text(HomeModel.signedChange(now - then, percent: nil, currency: currency)).fontWeight(.semibold)
-                                    .foregroundStyle(now >= then ? Theme.positive : Theme.negative).monospacedDigit()
-                            } else if let now {
+                                let change = counted ?? now - then
+                                Text(HomeModel.signedChange(change, percent: nil, currency: currency)).fontWeight(.semibold)
+                                    .foregroundStyle(change >= 0 ? Theme.positive : Theme.negative).monospacedDigit()
+                            } else if let now = counted ?? now {
                                 Text(now.wholeMoney(currency)).fontWeight(.semibold).monospacedDigit()
                             }
                         }
@@ -208,8 +213,16 @@ struct MacGoal: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !data.sharing.isEmpty && start == nil {
-                    SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too.")
+                let same = data.sharing.filter { GoalModel.countsSame(goal, $0) }
+                if goal.accountLinks != nil {
+                    ForEach(GoalDetailView.overClaimNotes(goal, sharing: data.sharing), id: \.self) {
+                        SharedBalanceNote(text: $0).padding(.top, 6)
+                    }
+                    ForEach(GoalDetailView.splitNotes(goal, sharing: data.sharing), id: \.self) {
+                        Text($0).font(.caption).foregroundStyle(Theme.secondary).padding(.leading, 40)
+                    }
+                } else if !same.isEmpty && start == nil {
+                    SharedBalanceNote(text: "\(same.map(\.displayName).joined(separator: ", ")) counts this balance too.")
                         .padding(.top, 6)
                 }
                 Button("Link an Account\u{2026}", systemImage: "plus") { present(.editGoal(goal)) }

@@ -21,6 +21,8 @@ struct GoalDetailView: View {
     @State private var writeError: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmDelete = false
+    /// The goal Mark complete asks about (GoalComplete.dc.html).
+    @State private var completing: Goal?
 
     struct Data {
         let goal: Goal?
@@ -28,7 +30,7 @@ struct GoalDetailView: View {
         let balance: [(Date, Double)]?
         /// Each linked account's latest balance, by account id.
         let accountBalances: [Int: Double]
-        /// Other open goals linked to one of this goal's accounts, so they count the same money.
+        /// Other open goals linked to one of this goal's accounts.
         let sharing: [Goal]
         /// The latest money into the first linked account; nil when it failed to load.
         let moneyIn: [Transaction]?
@@ -63,9 +65,7 @@ struct GoalDetailView: View {
             // Mark active for a completed goal.
             if macDesign, let loaded, loaded.status != "completed" {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Mark Complete", systemImage: "checkmark") {
-                        Task { await update(GoalModel.toggleCompleted(loaded)) }
-                    }
+                    Button("Mark Complete", systemImage: "checkmark") { completing = loaded }
                     .pageActionLabel().disabled(writing)
                 }
             }
@@ -84,6 +84,9 @@ struct GoalDetailView: View {
         } message: {
             Text("The linked accounts and their transactions stay.")
         }
+        .completeGoalAlert($completing) { goal in await update(GoalModel.toggleCompleted(goal)) }
+        .debugOpen("goal-edit:\(goalId)", when: loaded != nil) { if let loaded { present(.editGoal(loaded)) } }
+        .debugOpen("goal-complete:\(goalId)", when: loaded != nil) { completing = loaded }
     }
 
     /// Saves a change to the goal, then reloads every screen keyed on the session's revision.
@@ -117,7 +120,7 @@ struct GoalDetailView: View {
             Button("Set target date", systemImage: "calendar") { present(.editGoal(goal)) }
             Divider()
             Button(completed ? "Mark active" : "Mark complete", systemImage: completed ? "arrow.uturn.backward" : "checkmark") {
-                Task { await update(GoalModel.toggleCompleted(goal)) }
+                if completed { Task { await update(GoalModel.toggleCompleted(goal)) } } else { completing = goal }
             }
             Divider()
             Button("Delete goal", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -141,7 +144,7 @@ struct GoalDetailView: View {
         }
         let series = await history?.series
         // Days before the linked accounts held anything are padding, and would count the whole balance as this year's pace.
-        let balance = series.map { GoalStyle.balance($0, ids: ids) }
+        let balance = series.map { GoalStyle.balance($0, ids: ids, goal: goal) }
         let latest = series?.last?.members?.filter { ids.contains($0.id) } ?? []
         let deposits = await moneyIn?.filter { $0.amount > 0 }.sorted { $0.date > $1.date }.prefix(3).map { $0 }
         return Data(goal: goal, balance: balance, accountBalances: Dictionary(latest.map { ($0.id, $0.value) }) { first, _ in first },
@@ -365,7 +368,8 @@ extension GoalDetailView {
                     Text("Linked accounts").font(.headline).foregroundStyle(Theme.text)
                     Spacer()
                     if !accounts.isEmpty {
-                        Text("\(accounts.count) \(accounts.count == 1 ? "account" : "accounts")")
+                        let counted = accounts.contains { GoalModel.partLink(goal, account: $0.id) != nil }
+                        Text(counted ? "Counted" : "\(accounts.count) \(accounts.count == 1 ? "account" : "accounts")")
                             .font(.footnote).foregroundStyle(Theme.secondary)
                     }
                 }
@@ -382,15 +386,15 @@ extension GoalDetailView {
                                 IconTile(symbol: symbol, tint: Theme.positive, background: Theme.positiveTint, size: 34)
                                 AdaptiveStack(spacing: 4) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
                                         Text(account.displayName).font(.body.weight(.semibold)).foregroundStyle(Theme.text)
-                                        let names = others.map(\.displayName).joined(separator: ", ")
-                                        Text(others.isEmpty ? growth(account.id, data) ?? account.group : "Also linked to \(names)")
+                                        Text(accountLine(account, goal, data))
                                             .font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                                 Spacer()
-                                if let balance = data.accountBalances[account.id] {
-                                    Text(balance.money(GoalModel.amounts(goal).currency)).font(.body.weight(.semibold))
+                                // What the goal counts of the account, when that is part of it.
+                                let counted = GoalModel.partLink(goal, account: account.id)?.countedAmount.map { GoalModel.shown($0, goal) }
+                                if let balance = counted ?? data.accountBalances[account.id] {
+                                    Text(balance.wholeMoney(GoalModel.amounts(goal).currency)).font(.body.weight(.semibold))
                                         .foregroundStyle(Theme.text).monospacedDigit().amountFit()
                                 }
                                 }
@@ -408,13 +412,26 @@ extension GoalDetailView {
         }
     }
 
-    /// What a growth goal counts, or which other goals count the same balance.
+    /// Under a linked account: what the goal counts of it ("50% of $85,550 · also Trip"), the other goals linked to it,
+    /// or a growth goal's change.
+    private func accountLine(_ account: Account, _ goal: Goal, _ data: Data) -> String {
+        let others = data.sharing.filter { GoalStyle.accountIds($0).contains(account.id) }
+        let names = others.map(\.displayName).joined(separator: ", ")
+        if let part = Self.partLine(goal, account: account.id) { return others.isEmpty ? part : "\(part) \u{00B7} also \(names)" }
+        return others.isEmpty ? growth(account.id, data) ?? account.group : "Also linked to \(names)"
+    }
+
+    /// What a growth goal counts, or which other goals count the same balance. Goals that split an account don't.
     @ViewBuilder
     private func accountsNote(_ goal: Goal, _ data: Data) -> some View {
-        if goal.isGrowth {
+        let same = data.sharing.filter { GoalModel.countsSame(goal, $0) }
+        if goal.accountLinks != nil {
+            ForEach(Self.overClaimNotes(goal, sharing: data.sharing), id: \.self) { SharedBalanceNote(text: $0) }
+            if goal.isGrowth { GoalGrowthNote(text: "Money you move into these accounts counts as growth too.") }
+        } else if goal.isGrowth {
             GoalGrowthNote(text: "Money you move into these accounts counts as growth too.")
-        } else if !data.sharing.isEmpty {
-            SharedBalanceNote(text: "\(data.sharing.map(\.displayName).joined(separator: ", ")) counts this balance too, so the "
+        } else if !same.isEmpty {
+            SharedBalanceNote(text: "\(same.map(\.displayName).joined(separator: ", ")) counts this balance too, so the "
                 + "goals add up to more than you have.")
         }
     }

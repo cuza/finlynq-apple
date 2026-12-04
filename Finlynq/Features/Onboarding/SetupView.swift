@@ -3,28 +3,38 @@ import SwiftUI
 /// The first-run steps and the starter budget. Skip and Continue both move on; only Continue saves the step.
 struct SetupModel {
     enum Step: Int, CaseIterable {
-        case currency, accounts, importData, budget
+        case currency, accounts, categories, importData
 
         var title: String {
             switch self {
             case .currency: "Currency"
             case .accounts: "Accounts"
+            case .categories: "Categories"
             case .importData: "Import"
-            case .budget: "Budget"
             }
         }
     }
 
-    enum Start { case bank, sample, scratch }
+    enum Start { case bank, scratch }
 
-    /// The web wizard's starter budget, a month.
+    /// The web wizard's starter budget, a month. The names match the starter categories.
     static let budgetPresets: [(name: String, amount: Double)] = [
-        ("Groceries", 600), ("Dining Out", 300), ("Transportation", 200), ("Entertainment", 150), ("Utilities", 150)
+        ("Groceries", 600), ("Dining out", 300), ("Transportation", 200), ("Entertainment", 150), ("Utilities", 150)
     ]
+
+    /// The web wizard's starter categories. A new account has none. The dividend report finds "Dividends" by name.
+    static let starterCategories: [CategoryInput] = [
+        ("I", "Income", "Salary"), ("I", "Income", "Interest"), ("I", "Income", "Dividends"), ("I", "Income", "Other income"),
+        ("E", "Housing", "Rent or mortgage"), ("E", "Housing", "Utilities"), ("E", "Housing", "Internet and phone"),
+        ("E", "Food", "Groceries"), ("E", "Food", "Dining out"), ("E", "Transport", "Transportation"),
+        ("E", "Lifestyle", "Entertainment"), ("E", "Lifestyle", "Shopping"), ("E", "Lifestyle", "Subscriptions"),
+        ("E", "Health", "Health and fitness"), ("E", "Other", "Gifts"), ("E", "Other", "Other")
+    ].map { CategoryInput(name: $0.2, type: $0.0, group: $0.1) }
 
     private(set) var step = Step.currency
     private(set) var isFinished = false
     var start = Start.bank
+    var addsStarterCategories = true
     var budget = Dictionary(uniqueKeysWithValues: budgetPresets.map { ($0.name, $0.amount) })
 
     var previous: Step? { Step(rawValue: step.rawValue - 1) }
@@ -38,30 +48,42 @@ struct SetupModel {
         if let previous { step = previous }
     }
 
-    /// Saves the step: the display currency when it changed, the sample data, or the starter budget for `month`
-    /// (`YYYY-MM`). Returns false when the step opens the import instead and moves on only after it.
+    /// Saves the step: the display currency when it changed, or the starter categories and then the starter budget for
+    /// `month` (`YYYY-MM`), so the budgets attach to the new categories. A category that already exists (409, from an
+    /// earlier try) is fine. Returns false when the step opens the import instead and moves on only after it.
     func save(currency: String, session: Session, month: String) async throws -> Bool {
         switch step {
         case .currency:
             if currency != session.currency { try await session.setDisplayCurrency(currency) }
         case .accounts:
             break
+        case .categories:
+            try await saveCategories(session: session, month: month)
         case .importData:
             switch start {
             case .bank:
                 return false
-            case .sample:
-                try await session.api.loadSampleData()
-                await session.didSave()
             case .scratch:
                 break
             }
-        case .budget:
-            for seed in budgetSeeds {
-                try await session.api.seedBudget(categoryName: seed.name, amount: seed.amount, month: month)
-            }
         }
         return true
+    }
+
+    private func saveCategories(session: Session, month: String) async throws {
+        if addsStarterCategories {
+            for category in Self.starterCategories {
+                do {
+                    try await session.api.createCategory(category)
+                } catch let APIError.server(status, _, _) where status == 409 {
+                    continue
+                }
+            }
+        }
+        for seed in budgetSeeds {
+            try await session.api.seedBudget(categoryName: seed.name, amount: seed.amount, month: month)
+        }
+        await session.didSave()
     }
 
     /// The amounts to seed, in preset order, leaving out zero.
@@ -73,8 +95,9 @@ struct SetupModel {
     }
 }
 
-/// First run after a fresh registration (Setup.dc.html): display currency, accounts, import or sample data, and a
-/// first budget. Finishing or skipping the last step tells the server setup is done, so it shows once.
+/// First run after a fresh registration (Setup.dc.html, SetupCategories.dc.html, MacSetup.dc.html): display currency,
+/// accounts, starter categories with a first budget, then import. Finishing or skipping the last step tells the server
+/// setup is done, so it shows once.
 struct SetupView: View {
     @Environment(Session.self) private var session
     @State private var model: SetupModel
@@ -183,8 +206,8 @@ struct SetupView: View {
         switch model.step {
         case .currency: "Pick your currency"
         case .accounts: "Add your accounts"
+        case .categories: "Sort your spending"
         case .importData: "Bring in your history"
-        case .budget: "Set a first budget"
         }
     }
 
@@ -196,8 +219,9 @@ struct SetupView: View {
             Start with the ones you use most. You can add more later. Totals in \(session.currency). \
             **[Change](finlynq-setup://currency)**
             """)
-        case .importData: Text("Import a statement from your bank, or look around with sample data first.")
-        case .budget: Text("Monthly amounts in \(session.currency). Fine-tune them any time in Plan.")
+        case .categories:
+            Text("A new account has no categories. Start with these and rename or remove any of them later in Settings.")
+        case .importData: Text("Import a statement from your bank, or start from scratch.")
         }
     }
 
@@ -208,8 +232,8 @@ struct SetupView: View {
         switch model.step {
         case .currency: currencyList
         case .accounts: accounts
+        case .categories: SetupCategoriesStep(model: $model)
         case .importData: startChoices
-        case .budget: budgetCard
         }
     }
 
@@ -291,7 +315,6 @@ struct SetupView: View {
     private var startChoices: some View {
         VStack(spacing: 8) {
             choice(.bank, "Import from my bank", "A CSV, OFX or QFX statement. You review the rows before they're added.", "doc.text")
-            choice(.sample, "Load sample data", "Made-up accounts and transactions to try things with.", "sparkles")
             choice(.scratch, "Start from scratch", "Add transactions yourself as you go.", "square.and.pencil")
         }
     }
@@ -318,29 +341,6 @@ struct SetupView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private var budgetCard: some View {
-        VStack(spacing: 0) {
-            ForEach(SetupModel.budgetPresets, id: \.name) { preset in
-                HStack {
-                    Text(preset.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                    Spacer()
-                    TextField("0", value: Binding { model.budget[preset.name] ?? 0 } set: { model.budget[preset.name] = $0 },
-                              format: .number.precision(.fractionLength(0...2)))
-                        .multilineTextAlignment(.trailing).monospacedDigit()
-                        .frame(width: 110)
-                        #if os(iOS)
-                        .keyboardType(.decimalPad)
-                        #endif
-                        .accessibilityLabel("\(preset.name) a month")
-                }
-                .frame(minHeight: 48)
-                if preset.name != SetupModel.budgetPresets.last?.name { Divider() }
-            }
-        }
-        .padding(.horizontal, 16)
-        .settingsCard()
-    }
-
     // MARK: Continue
 
     private var continueBar: some View {
@@ -349,7 +349,7 @@ struct SetupView: View {
             Button { Task { await save() } } label: {
                 HStack(spacing: 8) {
                     if busy { ProgressView().tint(.white) }
-                    Text(model.step == .budget ? "Finish" : "Continue")
+                    Text(model.step == .importData ? "Finish" : "Continue")
                 }
                 .font(.body.weight(.semibold)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: 52)
@@ -438,6 +438,13 @@ extension SetupModel {
     /// The step Setup.dc.html draws, for the `setup` debug route.
     static var debugAccountsStep: SetupModel {
         var model = SetupModel()
+        model.advance()
+        return model
+    }
+
+    /// The step SetupCategories.dc.html draws, for the `setup-categories` debug route.
+    static var debugCategoriesStep: SetupModel {
+        var model = debugAccountsStep
         model.advance()
         return model
     }

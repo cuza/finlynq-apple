@@ -63,63 +63,6 @@ nonisolated extension WealthModel {
         LoanUpdate(id: loan.id, extraPayment: (loan.extraPayment ?? 0) + extra)
     }
 
-    private static func value(_ text: String) -> Double? {
-        AddModel.number(text).map { NSDecimalNumber(decimal: $0).doubleValue }
-    }
-
-    /// Loans saved with a term let the server work out the payment, so Edit loan edits the term instead.
-    static func editsTerm(_ loan: Loan) -> Bool { loan.paymentAmount == nil && loan.termMonths != nil }
-
-    /// Edit loan's `PUT /api/loans`: only the fields that changed, or the message for a field that isn't a number.
-    /// `payment` is the term in months for a loan that `editsTerm`.
-    static func loanChanges(
-        _ loan: Loan, name: String, rate: String, payment: String, extra: String
-    ) -> Result<LoanUpdate, LoanFormError> {
-        var update = LoanUpdate(id: loan.id)
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
-        if !trimmedName.isEmpty && trimmedName != loan.displayName { update.name = trimmedName }
-        guard let annualRate = value(rate), annualRate >= 0 else { return .failure(.init("Enter the annual rate as a number.")) }
-        if annualRate != loan.annualRate { update.annualRate = annualRate }
-        if editsTerm(loan) {
-            guard let months = Int(payment.trimmingCharacters(in: .whitespaces)), months > 0 else {
-                return .failure(.init("Enter the term as a whole number of months."))
-            }
-            if months != loan.termMonths { update.termMonths = months }
-        } else {
-            guard let amount = value(payment), amount > 0 else { return .failure(.init("Enter the payment as a number.")) }
-            if amount != loan.paymentAmount { update.paymentAmount = amount }
-        }
-        let extraAmount = value(extra) ?? 0
-        if extraAmount != (loan.extraPayment ?? 0) { update.extraPayment = extraAmount }
-        return .success(update)
-    }
-
-    /// The Add loan form's fields.
-    struct LoanDraft {
-        var name = ""
-        var type = "loan"
-        var accountId: Int?
-        var principal = ""
-        var rate = ""
-        var payment = ""
-        var start = Fixtures.today
-    }
-
-    /// Add loan's `POST /api/loans`: a monthly loan in `currency` (the linked account's), or the message for a field
-    /// that isn't valid. The payment must cover the first month's interest.
-    static func newLoan(_ draft: LoanDraft, currency: String) -> Result<LoanInput, LoanFormError> {
-        guard let amount = value(draft.principal), amount > 0 else { return .failure(.init("Enter the amount borrowed.")) }
-        guard let annualRate = value(draft.rate), annualRate >= 0 else { return .failure(.init("Enter the annual rate as a number.")) }
-        guard let monthly = value(draft.payment), monthly > amount * annualRate / 1200 else {
-            return .failure(.init("Enter a monthly payment larger than the first month's interest."))
-        }
-        return .success(LoanInput(
-            name: draft.name.trimmingCharacters(in: .whitespaces), type: draft.type, accountId: draft.accountId, currency: currency,
-            principal: amount, annualRate: annualRate, termMonths: nil, startDate: APIDate.string(draft.start), paymentAmount: monthly,
-            paymentFrequency: "monthly", extraPayment: 0
-        ))
-    }
-
     // MARK: Holdings
 
     /// Edit holding's fields for one row: the saved row's values, else the overview position's. Encrypted values

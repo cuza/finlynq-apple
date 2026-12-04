@@ -3,7 +3,8 @@ import SwiftUI
 
 // MARK: Rules editor
 
-/// The rules as a table, in priority order, with add, remove and edit (double-click a row).
+/// The rules as a table, in priority order, with add, remove and edit (double-click a row), and the catch-all card
+/// (MacRules.dc.html) while no catch-all rule exists. Two rows of the Settings form.
 struct RulesEditor: View {
     @Environment(Session.self) private var session
     @State private var rules: [Rule]?
@@ -15,6 +16,17 @@ struct RulesEditor: View {
     @State private var removing: Rule?
 
     var body: some View {
+        LabeledContent("Auto-categorize rules:") { editor }
+        if let rules, !rules.contains(where: \.isCatchAll) {
+            LabeledContent("Catch-all:") {
+                CatchAllCard().padding(12).frame(width: 400, alignment: .leading)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.badge))
+            }
+        }
+    }
+
+    private var editor: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let rules {
                 VStack(spacing: 0) {
@@ -65,7 +77,12 @@ struct RulesEditor: View {
                 Toggle("On", isOn: Binding { rule.isActive } set: { value in Task { await setActive(rule, value) } }).labelsHidden()
             }
             .width(28)
-            TableColumn("Name", value: \.name)
+            TableColumn("Name") { rule in
+                HStack(spacing: 6) {
+                    Text(rule.name)
+                    if rule.isCatchAll { Chip(text: "Catch-all", tint: Theme.secondary, background: Theme.fill) }
+                }
+            }
             TableColumn("When and then") { rule in
                 Text(RuleText.summary(rule, categories: session.categories, accounts: session.accounts)).foregroundStyle(Theme.secondary)
             }

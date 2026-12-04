@@ -1,0 +1,1 @@
+{"success":true,"data":{"scenarios":[{"id":2,"name":"Retire at 55","kind":"variant","parent":{"type":"scenario","id":1},"version":1,"updatedBy":"assistant","updatedAt":"2026-11-08T19:05:31.000Z","unreadable":false},{"id":1,"name":"Retire at 60","kind":"base","parent":null,"version":3,"updatedBy":"user","updatedAt":"2026-11-08T18:42:10.000Z","unreadable":false}],"locked":false}}

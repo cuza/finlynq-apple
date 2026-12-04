@@ -71,11 +71,8 @@ extension APIClientTests {
             try await api.seedBudget(categoryName: "Groceries", amount: 600, month: "2026-11")
             #expect(sent?.url == "https://example.test/api/budgets/seed")
             #expect(body as NSDictionary == ["categoryName": "Groceries", "amount": 600, "month": "2026-11"])
-            try await api.loadSampleData()
             try await api.completeOnboarding()
-            #expect(StubProtocol.sent.map(\.url).suffix(2) == [
-                "https://example.test/api/onboarding/sample-data", "https://example.test/api/onboarding/complete"
-            ])
+            #expect(StubProtocol.sent.last?.url == "https://example.test/api/onboarding/complete")
         }
 
         @Test func deleteAccountCarriesTheServerErrorCode() async throws {

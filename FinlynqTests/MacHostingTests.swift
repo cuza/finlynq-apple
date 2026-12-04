@@ -35,6 +35,19 @@ struct MacHostingTests {
         #expect(!report.overflows, "\(report)")
     }
 
+    /// The New list's table and inspector (with the merchant code row), then the By day sections, fit the window.
+    @Test func activityDrawsTheNewListAndTheDays() async {
+        let session = await MacHosting.session("1")
+        let store = ActivityStore()
+        store.wideLayout = true
+        store.mode = .new
+        await store.load(session)
+        #expect(store.rows.count == 6)
+        store.selected = store.rows.first?.id
+        let report = await MacHosting.host(ActivityTable(store: store), session: session, activity: store) { store.mode = .days }
+        #expect(!report.overflows, "\(report)")
+    }
+
     @Test func anEmptyAccountDrawsBills() async {
         let session = await MacHosting.session("empty")
         #expect(session.accounts.isEmpty && session.state == .signedIn)
