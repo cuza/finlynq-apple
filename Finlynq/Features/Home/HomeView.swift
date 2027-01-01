@@ -12,6 +12,8 @@ struct HomeView: View {
     /// The server's attention items. Loaded apart from `data` so Home's own rows show first; a failed load keeps
     /// the last list (empty at first).
     @State private var spotlight: [SpotlightItem] = []
+    /// The forecast's data, for the cash outlook. Loaded apart too: a server without the forecast has no card.
+    @State private var forecast: ForecastRun?
     @Environment(\.showSettings) private var showSettings
 
     /// Everything Home shows. Only the dashboard is required: the rest degrades to empty.
@@ -60,10 +62,12 @@ struct HomeView: View {
         }
         .task(id: session.revision) { await load() }
         .task(id: session.revision) { await loadSpotlight() }
+        .task(id: session.revision) { await loadForecast() }
         .refreshable {
             async let home: Void = load()
             async let server: Void = loadSpotlight()
-            _ = await (home, server)
+            async let outlook: Void = loadForecast()
+            _ = await (home, server, outlook)
         }
         .onChange(of: period) { Task { await reloadHistory() } }
         #if os(macOS)
@@ -91,7 +95,7 @@ struct HomeView: View {
         let bills = HomeModel.billsThisWeek(data.bills, budget: data.budget, loanPayers: data.loanPayers, today: data.today)
         let netWorth = NetWorthCard(layout: layout, portrait: portrait, data: data, period: $period, currency: currency, retry: retry)
         let rows = attentionRows(data, bills: bills)
-        let attention = NeedsAttentionCard(items: rows.card, total: rows.all.count, layout: layout)
+        let attention = attentionCards(rows, budget: data.budget)
         let budget = BudgetCard(layout: layout, portrait: portrait, budget: data.budget, today: data.today, currency: currency)
         let billsCard = BillsCard(
             layout: layout, bills: bills, today: data.today, currency: currency,
@@ -137,6 +141,15 @@ struct HomeView: View {
         }
     }
 
+    /// Needs attention, then the cash outlook once the forecast has loaded.
+    @ViewBuilder
+    private func attentionCards(_ rows: (card: [AttentionItem], all: [AttentionItem]), budget: BudgetMonth?) -> some View {
+        NeedsAttentionCard(items: rows.card, total: rows.all.count, layout: layout)
+        if let forecast, let budget, let outlook = CashOutlook(forecast, budget: budget) {
+            CashOutlookCard(layout: layout, outlook: outlook)
+        }
+    }
+
     /// The card's rows (at most `HomeModel.attentionLimit`) and the "Show all" page's. The page lists every budget
     /// warning, and on the phone also the bills row, which iPad and Mac show in their own card.
     private func attentionRows(_ data: HomeData, bills: [Bill]) -> (card: [AttentionItem], all: [AttentionItem]) {
@@ -163,7 +176,7 @@ struct HomeView: View {
 
     /// Two columns when the column has room (DuoInnerHome), else one (iPadPHome).
     private func stacked(
-        netWorth: NetWorthCard, attention: NeedsAttentionCard, budget: BudgetCard, bills: BillsCard, recent: RecentCard
+        netWorth: NetWorthCard, attention: some View, budget: BudgetCard, bills: BillsCard, recent: RecentCard
     ) -> some View {
         ViewThatFits(in: .horizontal) {
             VStack(spacing: 14) {
@@ -211,6 +224,11 @@ struct HomeView: View {
     private func loadSpotlight() async {
         guard let items = await optionalLoad("spotlight", { try await session.api.spotlight() }), !Task.isCancelled else { return }
         spotlight = items
+    }
+
+    private func loadForecast() async {
+        guard let run = await optionalLoad("forecast", { try await session.api.forecastRun(years: 1) }), !Task.isCancelled else { return }
+        forecast = run
     }
 
     private func retry() { Task { await reloadHistory() } }
